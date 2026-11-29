@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'core.dart';
+import 'drag_scrollbar.dart';
 import 'export_ui.dart';
 import 'local_repo.dart';
 import 'settings_screen.dart';
@@ -776,27 +777,29 @@ class _WordsScreenState extends State<WordsScreen> {
         Expanded(
           child: RefreshIndicator(
             onRefresh: _reload,
-            child: Scrollbar(
-              controller: _scroll,
-              thumbVisibility: true,
-              trackVisibility: true,
-              interactive: true,
-              thickness: 8,
-              radius: const Radius.circular(4),
-              child: ListView.separated(
-                controller: _scroll,
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 96),
-                itemCount: entries.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 6),
-                itemBuilder: (ctx, i) {
-                  final entry = entries[i];
-                  if (entry is _DividerEntry) {
-                    return const _SectionDivider(text: '以下为常规单词');
-                  }
-                  return _wordTile(entry as WordItem);
-                },
-              ),
+            child: Stack(
+              children: [
+                ListView.separated(
+                  controller: _scroll,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(12, 0, 22, 96),
+                  itemCount: entries.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 6),
+                  itemBuilder: (ctx, i) {
+                    final entry = entries[i];
+                    if (entry is _DividerEntry) {
+                      return const _SectionDivider(text: '以下为常规单词');
+                    }
+                    return _wordTile(entry as WordItem);
+                  },
+                ),
+                Positioned(
+                  top: 0,
+                  bottom: 0,
+                  right: 0,
+                  child: DragScrollbar(controller: _scroll),
+                ),
+              ],
             ),
           ),
         ),

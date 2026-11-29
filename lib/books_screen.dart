@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'core.dart';
+import 'drag_scrollbar.dart';
 import 'export_ui.dart';
 import 'local_repo.dart';
 import 'settings_screen.dart';
@@ -356,18 +357,20 @@ class _BooksScreenState extends State<BooksScreen> {
 
     return RefreshIndicator(
       onRefresh: () => _load(),
-      child: Scrollbar(
-        controller: _scroll,
-        thumbVisibility: true,
-        trackVisibility: true,
-        interactive: true,
-        thickness: 8,
-        radius: const Radius.circular(4),
-        child: ListView(
-          controller: _scroll,
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 96),
-          children: children,
-        ),
+      child: Stack(
+        children: [
+          ListView(
+            controller: _scroll,
+            padding: const EdgeInsets.fromLTRB(12, 0, 22, 96),
+            children: children,
+          ),
+          Positioned(
+            top: 0,
+            bottom: 0,
+            right: 0,
+            child: DragScrollbar(controller: _scroll),
+          ),
+        ],
       ),
     );
   }
