@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 版本号在打包时同步维护（与 pubspec 的 versionName 一致）
-const String kAppVersion = '0.4.0';
+const String kAppVersion = '0.5.0';
 const String kAppAuthor = 'qkqwork';
 
 /// 全局外观设置：主题模式 + 主题色，持久化到 SharedPreferences。
@@ -81,7 +81,9 @@ class AppSettings extends ChangeNotifier {
         backgroundColor: bg,
       ),
       cardTheme: CardThemeData(
-        color: scheme.surface,
+        color: brightness == Brightness.light
+            ? Colors.white
+            : scheme.surfaceContainerHigh,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),

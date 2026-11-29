@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'about_screen.dart';
 import 'core.dart';
@@ -128,6 +129,26 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   title: Text(nick.isEmpty ? '已登录' : nick),
                   subtitle: const Text('有道账号'),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.key_outlined),
+                  title: const Text('复制 Cookie'),
+                  subtitle: const Text('复制到剪贴板，可用于调试或迁移登录态'),
+                  onTap: () async {
+                    final cookie = SessionStore.cookie ?? '';
+                    if (cookie.isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('当前没有保存 Cookie，请先登录')),
+                      );
+                      return;
+                    }
+                    await Clipboard.setData(ClipboardData(text: cookie));
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Cookie 已复制到剪贴板')),
+                    );
+                  },
                 ),
                 const Divider(height: 1),
                 ListTile(

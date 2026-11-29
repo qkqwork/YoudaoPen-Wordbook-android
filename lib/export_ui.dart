@@ -58,7 +58,6 @@ Future<void> exportWords(
 
   final order = await pickWordSort(context, current: defaultSort);
   if (order == null || !context.mounted) return;
-  final sorted = sortWords(items, order);
 
   final format = await showModalBottomSheet<ExportFormat>(
     context: context,
@@ -75,7 +74,7 @@ Future<void> exportWords(
                   child: Text('导出格式',
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                 ),
-                Text('${sorted.length} 个单词',
+                Text('${items.length} 个单词',
                     style: const TextStyle(color: Colors.grey, fontSize: 12)),
               ],
             ),
@@ -127,7 +126,7 @@ Future<void> exportWords(
             ),
             const SizedBox(height: 12),
             Text(
-              '${sorted.length} 个单词 ｜ ${(value * 100).clamp(0, 100).toStringAsFixed(0)}%',
+              '${items.length} 个单词 ｜ ${(value * 100).clamp(0, 100).toStringAsFixed(0)}%',
               style: const TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ],
@@ -141,19 +140,15 @@ Future<void> exportWords(
     String ext;
     if (format == ExportFormat.pdf) {
       bytes = await buildPdf(
-        items: sorted,
+        items: items,
         title: title,
-        subtitle: wordSortLabel(order),
+        sort: order,
         onProgress: (v) => progress.value = v,
       );
       ext = 'pdf';
     } else {
       progress.value = 0.3;
-      bytes = buildDocx(
-        items: sorted,
-        title: title,
-        subtitle: wordSortLabel(order),
-      );
+      bytes = buildDocx(items: items, title: title, sort: order);
       progress.value = 1;
       ext = 'docx';
     }
@@ -161,7 +156,7 @@ Future<void> exportWords(
     navigator.pop(); // 关掉进度框
     await shareFile(file, text: title);
     messenger.showSnackBar(
-      SnackBar(content: Text('已生成 ${sorted.length} 个单词的 $ext 文件')),
+      SnackBar(content: Text('已生成 ${items.length} 个单词的 $ext 文件')),
     );
   } catch (e) {
     navigator.pop();

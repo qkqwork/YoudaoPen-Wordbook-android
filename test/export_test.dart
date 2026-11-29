@@ -25,7 +25,7 @@ void main() {
     final bytes = await tester.runAsync(() => buildPdf(
           items: items,
           title: '测试单词本',
-          subtitle: '字母顺序 A → Z',
+          sort: WordSort.alphaAsc,
           onProgress: (v) => lastProgress = v,
         ));
 
@@ -39,7 +39,7 @@ void main() {
     final bytes = buildDocx(
       items: [make('apple', 'n. 苹果', 0)],
       title: '测试',
-      subtitle: '默认顺序',
+      sort: WordSort.api,
     );
     expect(bytes.length, greaterThan(1000));
     // docx 是 zip，头两个字节是 PK

@@ -21,6 +21,7 @@ class Book {
     required this.name,
     this.count = 0,
     this.isDefault = false,
+    this.isLocal = false,
   });
 
   final String id;
@@ -28,12 +29,16 @@ class Book {
   final int count;
   final bool isDefault;
 
+  /// 本地单词本（存在手机上，不参与云端同步）
+  final bool isLocal;
+
   factory Book.fromJson(Map<String, dynamic> j) {
     return Book(
       id: '${j['bookId'] ?? j['id'] ?? ''}',
       name: '${j['bookName'] ?? j['name'] ?? '未命名'}',
       count: int.tryParse('${j['wordCount'] ?? j['count'] ?? 0}') ?? 0,
       isDefault: j['isDefault'] == true,
+      isLocal: j['isLocal'] == true,
     );
   }
 }
@@ -68,6 +73,24 @@ class WordItem {
       time: formatYoudaoTime(j['modifiedTime'] ?? j['addTime']),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'word': word,
+        'trans': trans,
+        'phonetic': phonetic,
+        'time': time,
+      };
+
+  WordItem copyWith({String? id, String? bookId, String? time}) => WordItem(
+        id: id ?? this.id,
+        bookId: bookId ?? this.bookId,
+        bookName: bookName,
+        word: word,
+        trans: trans,
+        phonetic: phonetic,
+        time: time ?? this.time,
+      );
 }
 
 class WordPage {
@@ -78,12 +101,14 @@ class WordPage {
 }
 
 /// 单词排序方式
-enum WordSort { api, alphaAsc, timeDesc, timeAsc }
+enum WordSort { api, suspiciousFirst, alphaAsc, timeDesc, timeAsc }
 
 String wordSortLabel(WordSort s) {
   switch (s) {
     case WordSort.api:
       return '默认顺序（最近添加在前）';
+    case WordSort.suspiciousFirst:
+      return '非单词优先（疑似误加的排最前）';
     case WordSort.alphaAsc:
       return '字母顺序 A → Z';
     case WordSort.timeDesc:
@@ -97,6 +122,8 @@ String wordSortShort(WordSort s) {
   switch (s) {
     case WordSort.api:
       return '默认';
+    case WordSort.suspiciousFirst:
+      return '非单词优先';
     case WordSort.alphaAsc:
       return 'A→Z';
     case WordSort.timeDesc:
@@ -106,6 +133,18 @@ String wordSortShort(WordSort s) {
   }
 }
 
+/// 判断是否为「不像正常单词」的条目：
+/// 含除字母/空格/连字符以外的字符、首字母大写、释义为空、中文或非英文。
+bool isSuspiciousWord(WordItem w) {
+  final word = w.word.trim();
+  if (word.isEmpty) return true;
+  if (w.trans.trim().isEmpty) return true;
+  if (!RegExp(r'^[A-Za-z \-]+$').hasMatch(word)) return true;
+  final first = word[0];
+  if (first.toUpperCase() == first && first.toLowerCase() != first) return true;
+  return false;
+}
+
 /// 时间字符串统一为 `yyyy-MM-dd HH:mm`，可直接按字典序比较
 List<WordItem> sortWords(List<WordItem> items, WordSort mode) {
   final list = [...items];
@@ -113,6 +152,14 @@ List<WordItem> sortWords(List<WordItem> items, WordSort mode) {
 
   switch (mode) {
     case WordSort.api:
+      break;
+    case WordSort.suspiciousFirst:
+      list.sort((a, b) {
+        final sa = isSuspiciousWord(a) ? 0 : 1;
+        final sb = isSuspiciousWord(b) ? 0 : 1;
+        if (sa != sb) return sa - sb;
+        return a.word.toLowerCase().compareTo(b.word.toLowerCase());
+      });
       break;
     case WordSort.alphaAsc:
       list.sort((a, b) {

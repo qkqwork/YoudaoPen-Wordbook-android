@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 
 import 'books_screen.dart';
 import 'core.dart';
+import 'local_repo.dart';
 import 'login_screen.dart';
 import 'settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SessionStore.load();
+  await LocalRepo.instance.load();
   await AppSettings.instance.load();
   runApp(const YoudaoApp());
 }

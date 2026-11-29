@@ -3,14 +3,20 @@ import 'package:flutter/services.dart';
 
 import 'core.dart';
 import 'export_ui.dart';
+import 'local_repo.dart';
 import 'settings_screen.dart';
+
+/// 列表里的分割线占位（非单词 / 常规单词之间）
+class _DividerEntry {
+  const _DividerEntry();
+}
 
 class WordsScreen extends StatefulWidget {
   const WordsScreen({super.key, required this.book, this.rootMode = false});
 
   final Book book;
 
-  /// 账号下只有一个单词本时，这个页面就是首页：不显示返回箭头，菜单里给退出登录
+  /// 账号下只有一个单词本时，这个页面就是首页：不显示返回箭头
   final bool rootMode;
 
   @override
@@ -29,6 +35,11 @@ class _WordsScreenState extends State<WordsScreen> {
   String? _error;
   String _query = '';
   WordSort _sort = WordSort.api;
+
+  bool _selecting = false;
+  final Set<String> _selected = {};
+
+  bool get _isLocal => widget.book.isLocal;
 
   @override
   void initState() {
@@ -49,18 +60,34 @@ class _WordsScreenState extends State<WordsScreen> {
     super.dispose();
   }
 
+  // ---------------------------------------------------------------------
+  // 数据
+  // ---------------------------------------------------------------------
+
   Future<void> _reload() async {
     setState(() {
       _items.clear();
       _done = false;
       _error = null;
       _total = 0;
+      _selected.clear();
+      _selecting = false;
     });
+
+    if (_isLocal) {
+      final words = LocalRepo.instance.words(widget.book.id);
+      setState(() {
+        _items.addAll(words);
+        _total = words.length;
+        _done = true;
+      });
+      return;
+    }
     await _loadMore();
   }
 
   Future<void> _loadMore() async {
-    if (_loading || _done || _error != null) return;
+    if (_isLocal || _loading || _done || _error != null) return;
     setState(() => _loading = true);
     try {
       final page = await _api.words(
@@ -100,22 +127,74 @@ class _WordsScreenState extends State<WordsScreen> {
     final q = _query.trim().toLowerCase();
     return sorted
         .where((w) =>
-            w.word.toLowerCase().contains(q) ||
-            w.trans.toLowerCase().contains(q))
+            w.word.toLowerCase().contains(q) || w.trans.toLowerCase().contains(q))
         .toList();
   }
+
+  List<Object> get _entries {
+    final list = _filtered;
+    if (_sort != WordSort.suspiciousFirst) return list;
+    final idx = list.indexWhere((w) => !isSuspiciousWord(w));
+    if (idx <= 0 || idx >= list.length) return list;
+    return [
+      ...list.sublist(0, idx),
+      const _DividerEntry(),
+      ...list.sublist(idx),
+    ];
+  }
+
+  // ---------------------------------------------------------------------
+  // 排序 / 导出
+  // ---------------------------------------------------------------------
 
   Future<void> _changeSort() async {
     final picked = await pickWordSort(context, current: _sort);
     if (picked == null || !mounted || picked == _sort) return;
     setState(() => _sort = picked);
-    if (picked == WordSort.api || _done) return;
+    if (_isLocal || picked == WordSort.api || _done) return;
 
-    // 换成排序视图时要把剩余分页补齐，否则只有前 100 个词参与排序
     while (!_done && _error == null && mounted) {
       await _loadMore();
     }
   }
+
+  Future<void> _export() async {
+    final messenger = ScaffoldMessenger.of(context);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(
+          children: [
+            SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
+            SizedBox(width: 16),
+            Text('正在拉取单词…'),
+          ],
+        ),
+      ),
+    );
+    try {
+      final items = _isLocal
+          ? LocalRepo.instance.words(widget.book.id)
+          : await _api.allWords(bookId: widget.book.id);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      await exportWords(
+        context,
+        items: items,
+        title: widget.book.name,
+        defaultSort: _sort,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      messenger.showSnackBar(SnackBar(content: Text('导出失败：$e')));
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // 增删改
+  // ---------------------------------------------------------------------
 
   void _toast(String msg) {
     if (!mounted) return;
@@ -123,19 +202,35 @@ class _WordsScreenState extends State<WordsScreen> {
   }
 
   Future<void> _addWord() async {
-    final ctrl = TextEditingController();
+    final wordCtrl = TextEditingController();
+    final transCtrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('添加单词'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-            hintText: '输入单词或词组',
-          ),
-          onSubmitted: (_) => Navigator.pop(ctx, true),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: wordCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                labelText: '单词或词组',
+              ),
+            ),
+            if (_isLocal) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: transCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: '释义（可选）',
+                ),
+              ),
+            ],
+          ],
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
@@ -144,10 +239,15 @@ class _WordsScreenState extends State<WordsScreen> {
       ),
     );
     if (ok != true) return;
-    final word = ctrl.text.trim();
+    final word = wordCtrl.text.trim();
     if (word.isEmpty) return;
+
     try {
-      await _api.addWord(word, bookId: widget.book.id);
+      if (_isLocal) {
+        LocalRepo.instance.addWord(widget.book.id, word, trans: transCtrl.text);
+      } else {
+        await _api.addWord(word, bookId: widget.book.id);
+      }
       _toast('已添加：$word');
       await _reload();
     } catch (e) {
@@ -173,9 +273,18 @@ class _WordsScreenState extends State<WordsScreen> {
     );
     if (ok != true) return false;
     try {
-      await _api.deleteWord(item.id);
-      if (!mounted) return false;
-      setState(() => _items.removeWhere((e) => e.id == item.id));
+      if (_isLocal) {
+        LocalRepo.instance.deleteWords(widget.book.id, {item.id});
+        if (!mounted) return false;
+        setState(() {
+          _items.removeWhere((e) => e.id == item.id);
+          _total = _items.length;
+        });
+      } else {
+        await _api.deleteWord(item.id);
+        if (!mounted) return false;
+        setState(() => _items.removeWhere((e) => e.id == item.id));
+      }
       _toast('已删除');
       return true;
     } catch (e) {
@@ -184,44 +293,169 @@ class _WordsScreenState extends State<WordsScreen> {
     }
   }
 
-  Future<void> _move(WordItem item) async {
-    List<Book> books;
+  Future<List<Book>> _allBooks() async {
+    List<Book> cloud = [];
     try {
-      books = await _api.books();
-    } catch (e) {
-      _toast('读取单词本失败：$e');
-      return;
+      cloud = await _api.books();
+    } catch (_) {
+      // 云端挂了也让本地可用
     }
-    if (!mounted) return;
-    final targets = books.where((b) => b.id != item.bookId).toList();
+    return [...cloud, ...LocalRepo.instance.books];
+  }
+
+  Future<Book?> _pickBook(String title, List<Book> books) {
+    final targets = books.where((b) => b.id != widget.book.id).toList();
     if (targets.isEmpty) {
-      _toast('没有其他单词本可移动');
-      return;
+      _toast('没有其他单词本可选');
+      return Future.value(null);
     }
-    final target = await showDialog<Book>(
+    return showDialog<Book>(
       context: context,
       builder: (ctx) => SimpleDialog(
-        title: Text('把「${item.word}」移动到'),
+        title: Text(title),
         children: [
           for (final b in targets)
             SimpleDialogOption(
               onPressed: () => Navigator.pop(ctx, b),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Text(b.name),
+                child: Row(
+                  children: [
+                    Icon(b.isLocal ? Icons.phone_android : Icons.cloud_outlined, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(b.name)),
+                  ],
+                ),
               ),
             ),
         ],
       ),
     );
+  }
+
+  Future<void> _copyWords(List<WordItem> items) async {
+    if (items.isEmpty) return;
+    final books = await _allBooks();
+    if (!mounted) return;
+    final target = await _pickBook('复制到…', books);
     if (target == null) return;
+
     try {
-      await _api.moveWord(item.id, target.id);
+      if (target.isLocal) {
+        LocalRepo.instance.copyWords(widget.book.id, items, target.id);
+      } else {
+        for (final w in items) {
+          await _api.addWord(w.word, bookId: target.id);
+        }
+      }
+      _toast('已复制 ${items.length} 个单词到「${target.name}」');
+      setState(() {
+        _selecting = false;
+        _selected.clear();
+      });
+    } catch (e) {
+      _toast('复制失败：$e');
+    }
+  }
+
+  Future<void> _moveWords(List<WordItem> items) async {
+    if (items.isEmpty) return;
+    if (!_isLocal && items.length > 1) {
+      _toast('云端单词本暂不支持批量移动，可改用「复制」');
+      return;
+    }
+    final books = await _allBooks();
+    if (!mounted) return;
+    final target = await _pickBook('移动到…', books);
+    if (target == null) return;
+
+    try {
+      if (_isLocal && target.isLocal) {
+        LocalRepo.instance.moveWords(
+            widget.book.id, target.id, items.map((e) => e.id).toSet());
+        await _reload();
+      } else if (_isLocal && !target.isLocal) {
+        for (final w in items) {
+          await _api.addWord(w.word, bookId: target.id);
+        }
+        LocalRepo.instance
+            .deleteWords(widget.book.id, items.map((e) => e.id).toSet());
+        await _reload();
+      } else if (!_isLocal && target.isLocal) {
+        final w = items.first;
+        LocalRepo.instance.addWord(target.id, w.word, trans: w.trans, time: w.time);
+        await _api.deleteWord(w.id);
+        await _reload();
+      } else {
+        final w = items.first;
+        await _api.moveWord(w.id, target.id);
+        await _reload();
+      }
       if (!mounted) return;
-      _toast('已移动到「${target.name}」');
-      await _reload();
+      _toast('已移动 ${items.length} 个单词到「${target.name}」');
+      setState(() {
+        _selecting = false;
+        _selected.clear();
+      });
     } catch (e) {
       _toast('移动失败：$e');
+    }
+  }
+
+  Future<void> _deleteSelected() async {
+    final ids = Set<String>.from(_selected);
+    if (ids.isEmpty) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('删除 ${ids.length} 个单词'),
+        content: const Text('删除后无法恢复。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    final navigator = Navigator.of(context);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(
+          children: [
+            SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
+            SizedBox(width: 16),
+            Text('正在删除…'),
+          ],
+        ),
+      ),
+    );
+    try {
+      if (_isLocal) {
+        LocalRepo.instance.deleteWords(widget.book.id, ids);
+      } else {
+        for (final id in ids) {
+          await _api.deleteWord(id);
+        }
+      }
+      navigator.pop();
+      if (!mounted) return;
+      setState(() {
+        _items.removeWhere((e) => ids.contains(e.id));
+        _selecting = false;
+        _selected.clear();
+        _total = _isLocal ? _items.length : (_total - ids.length).clamp(0, 1 << 30);
+      });
+      _toast('已删除 ${ids.length} 个单词');
+    } catch (e) {
+      navigator.pop();
+      _toast('删除失败：$e');
     }
   }
 
@@ -239,7 +473,8 @@ class _WordsScreenState extends State<WordsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(item.word, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                  Text(item.word,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                   if (item.trans.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
@@ -266,7 +501,15 @@ class _WordsScreenState extends State<WordsScreen> {
               title: const Text('移动到其他单词本'),
               onTap: () {
                 Navigator.pop(ctx);
-                _move(item);
+                _moveWords([item]);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.file_copy_outlined),
+              title: const Text('复制到其他单词本'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _copyWords([item]);
               },
             ),
             ListTile(
@@ -284,103 +527,158 @@ class _WordsScreenState extends State<WordsScreen> {
     );
   }
 
-  Future<void> _export() async {
-    final messenger = ScaffoldMessenger.of(context);
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        content: Row(
-          children: [
-            SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
-            SizedBox(width: 16),
-            Text('正在拉取单词…'),
-          ],
-        ),
-      ),
-    );
-    try {
-      final items = await _api.allWords(bookId: widget.book.id);
-      if (!mounted) return;
-      Navigator.of(context).pop();
-      await exportWords(
-        context,
-        items: items,
-        title: widget.book.name,
-        defaultSort: _sort,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.of(context).pop();
-      messenger.showSnackBar(SnackBar(content: Text('导出失败：$e')));
-    }
+  // ---------------------------------------------------------------------
+  // 多选
+  // ---------------------------------------------------------------------
+
+  void _enterSelection(WordItem item) {
+    setState(() {
+      _selecting = true;
+      _selected.add(item.id);
+    });
   }
+
+  void _toggleSelect(WordItem item) {
+    setState(() {
+      if (_selected.contains(item.id)) {
+        _selected.remove(item.id);
+      } else {
+        _selected.add(item.id);
+      }
+      if (_selected.isEmpty) _selecting = false;
+    });
+  }
+
+  void _selectAll() {
+    final list = _filtered;
+    setState(() {
+      if (_selected.length == list.length) {
+        _selected.clear();
+      } else {
+        _selected
+          ..clear()
+          ..addAll(list.map((e) => e.id));
+      }
+    });
+  }
+
+  List<WordItem> get _selectedItems =>
+      _items.where((w) => _selected.contains(w.id)).toList();
+
+  void _exitSelection() {
+    setState(() {
+      _selecting = false;
+      _selected.clear();
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // 构建
+  // ---------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: !widget.rootMode,
-        title: Text(widget.book.name),
-        actions: [
-          IconButton(
-            tooltip: '排序',
-            onPressed: _changeSort,
-            icon: const Icon(Icons.sort),
-          ),
-          IconButton(
-            tooltip: '导出',
-            onPressed: _export,
-            icon: const Icon(Icons.ios_share),
-          ),
-          IconButton(
-            tooltip: '设置',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const SettingsScreen()),
+      appBar: _selecting ? _selectionBar() : _normalBar(),
+      body: _buildBody(),
+      floatingActionButton: _selecting
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: _addWord,
+              icon: const Icon(Icons.add),
+              label: const Text('添加单词'),
             ),
-            icon: const Icon(Icons.settings_outlined),
+    );
+  }
+
+  AppBar _selectionBar() {
+    return AppBar(
+      leading: IconButton(
+        icon: const Icon(Icons.close),
+        onPressed: _exitSelection,
+      ),
+      title: Text('已选 ${_selected.length}'),
+      actions: [
+        IconButton(
+          tooltip: '全选',
+          onPressed: _selectAll,
+          icon: const Icon(Icons.select_all),
+        ),
+        IconButton(
+          tooltip: '复制到',
+          onPressed: () => _copyWords(_selectedItems),
+          icon: const Icon(Icons.file_copy_outlined),
+        ),
+        IconButton(
+          tooltip: _isLocal ? '移动到' : '云端不支持批量移动',
+          onPressed: () => _moveWords(_selectedItems),
+          icon: const Icon(Icons.drive_file_move_outline),
+        ),
+        IconButton(
+          tooltip: '删除',
+          onPressed: _deleteSelected,
+          icon: const Icon(Icons.delete_outline),
+        ),
+      ],
+    );
+  }
+
+  AppBar _normalBar() {
+    return AppBar(
+      automaticallyImplyLeading: !widget.rootMode,
+      title: Text(widget.book.name),
+      actions: [
+        IconButton(
+          tooltip: '排序',
+          onPressed: _changeSort,
+          icon: const Icon(Icons.sort),
+        ),
+        IconButton(
+          tooltip: '导出',
+          onPressed: _export,
+          icon: const Icon(Icons.ios_share),
+        ),
+        IconButton(
+          tooltip: '设置',
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const SettingsScreen()),
           ),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(58),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: TextField(
-              controller: _search,
-              onChanged: (v) => setState(() => _query = v),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: '搜索单词或释义',
-                prefixIcon: const Icon(Icons.search, size: 20),
-                suffixIcon: _query.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(Icons.clear, size: 18),
-                        onPressed: () {
-                          _search.clear();
-                          setState(() => _query = '');
-                        },
-                      ),
-                filled: true,
-                fillColor: Theme.of(context).colorScheme.surface,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFFE6E6E6)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFFE6E6E6)),
-                ),
+          icon: const Icon(Icons.settings_outlined),
+        ),
+      ],
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(58),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: TextField(
+            controller: _search,
+            onChanged: (v) => setState(() => _query = v),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: '搜索单词或释义',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.clear, size: 18),
+                      onPressed: () {
+                        _search.clear();
+                        setState(() => _query = '');
+                      },
+                    ),
+              filled: true,
+              fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
               ),
             ),
           ),
         ),
-      ),
-      body: _buildBody(),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _addWord,
-        icon: const Icon(Icons.add),
-        label: const Text('添加单词'),
       ),
     );
   }
@@ -426,7 +724,7 @@ class _WordsScreenState extends State<WordsScreen> {
       );
     }
 
-    final list = _filtered;
+    final entries = _entries;
     return Column(
       children: [
         Padding(
@@ -439,7 +737,7 @@ class _WordsScreenState extends State<WordsScreen> {
                 Text(' ｜ ${wordSortShort(_sort)}',
                     style: const TextStyle(fontSize: 12, color: Colors.grey)),
               if (_query.isNotEmpty)
-                Text(' ｜ 匹配 ${list.length} 个',
+                Text(' ｜ 匹配 ${_filtered.length} 个',
                     style: const TextStyle(fontSize: 12, color: Colors.grey)),
               const Spacer(),
               if (_loading)
@@ -461,74 +759,113 @@ class _WordsScreenState extends State<WordsScreen> {
                 controller: _scroll,
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 96),
-                itemCount: list.length,
+                itemCount: entries.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 6),
                 itemBuilder: (ctx, i) {
-                  final w = list[i];
-                  return Dismissible(
-                    key: ValueKey(w.id.isEmpty ? '${w.word}_$i' : w.id),
-                    direction: DismissDirection.endToStart,
-                    background: Container(
-                      alignment: Alignment.centerRight,
-                      padding: const EdgeInsets.only(right: 20),
-                      decoration: BoxDecoration(
-                        color: Colors.red.shade400,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Icon(Icons.delete, color: Colors.white),
-                    ),
-                    confirmDismiss: (_) => _confirmDelete(w),
-                    child: Material(
-                      color: Theme.of(context).colorScheme.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () => _showActions(w),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.baseline,
-                              textBaseline: TextBaseline.alphabetic,
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    w.word,
-                                    style: const TextStyle(
-                                        fontSize: 16, fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                                if (w.time.isNotEmpty)
-                                  Text(w.time,
-                                      style: const TextStyle(
-                                          fontSize: 11, color: Colors.grey)),
-                              ],
-                            ),
-                            if (w.trans.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 5),
-                                child: Text(
-                                  w.trans,
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                      fontSize: 13, color: Colors.grey.shade700, height: 1.35),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  );
+                  final entry = entries[i];
+                  if (entry is _DividerEntry) {
+                    return const _SectionDivider(text: '以下为常规单词');
+                  }
+                  return _wordTile(entry as WordItem);
                 },
               ),
             ),
           ),
         ),
       ],
+    );
+  }
+
+  Widget _wordTile(WordItem w) {
+    final theme = Theme.of(context);
+    final selected = _selected.contains(w.id);
+
+    return Card(
+      margin: EdgeInsets.zero,
+      color: selected ? theme.colorScheme.primaryContainer : null,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: _selecting ? () => _toggleSelect(w) : () => _showActions(w),
+        onLongPress: _selecting ? null : () => _enterSelection(w),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+          child: Row(
+            children: [
+              if (_selecting)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Icon(
+                    selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                    color: selected ? theme.colorScheme.primary : theme.colorScheme.outline,
+                    size: 22,
+                  ),
+                ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            w.word,
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        if (w.time.isNotEmpty)
+                          Text(w.time,
+                              style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                      ],
+                    ),
+                    if (w.trans.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 5),
+                        child: Text(
+                          w.trans,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 13,
+                              color: theme.colorScheme.onSurfaceVariant,
+                              height: 1.35),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionDivider extends StatelessWidget {
+  const _SectionDivider({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Expanded(child: Divider(color: theme.colorScheme.outlineVariant)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 11, color: theme.colorScheme.outline),
+            ),
+          ),
+          Expanded(child: Divider(color: theme.colorScheme.outlineVariant)),
+        ],
+      ),
     );
   }
 }
