@@ -1,0 +1,39 @@
+name: youdao_wordbook
+description: 有道词典笔单词本管理与导出
+publish_to: 'none'
+version: 0.3.0+8
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+  shared_preferences: ^2.3.2
+  flutter_inappwebview: ^6.1.5
+  path_provider: ^2.1.4
+  share_plus: ^10.1.4
+  printing: ^5.13.4
+  archive: ^3.6.1
+  intl: ^0.19.0
+  cupertino_icons: ^1.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+# 说明：
+# 1. flutter_inappwebview_android 的新版 build.gradle 用了 AGP 9 已移除的
+#    proguard-android.txt / lintOptions，vendored 副本里打了补丁。
+# 2. path_provider_android / shared_preferences_android 的新版会引入 jni + CMake，
+#    而 AGP 9 在 Windows 上生成 CMake 配置时 JSON 转义有 bug，回退到不带 jni 的版本。
+dependency_overrides:
+  flutter_inappwebview_android:
+    path: third_party/flutter_inappwebview_android
+  path_provider_android: 2.2.23
+  shared_preferences_android: 2.4.28
+
+flutter:
+  uses-material-design: true
