@@ -98,7 +98,7 @@ adb install -r "D:\DSHworkspace\dist\词典笔单词本-v0.2.0.apk"
 - **Cookie 以明文存在 SharedPreferences**，没有做加密；如果手机丢失，建议在网页版退出登录让 Cookie 失效。
 - **release 用 debug 签名**，自己装着玩没问题；对外分发需要生成自己的 keystore。
 - 登录依赖网页版，如果哪天有道改了登录方式或接口，需要跟着改。
-- PDF 走 Android 系统打印引擎（WebView 渲染），个别机型上首屏可能稍慢。
+- PDF 由纯 Dart 生成（内置 Noto Sans SC 子集），APK 因此多约 17MB；生僻字可能缺字。
 - 增删改接口是照着网页版同族接口实现的，**没有在真实账号上验证过**；首次用建议先添加一个测试词、删掉、再移动一次，确认三条链路都通。
 
 ## 版本号规则（预发布期统一 0.x）
@@ -114,12 +114,66 @@ APK 文件名跟 `versionName` 一致，旧的构建产物随手删掉，`dist/`
 
 ## 仓库
 
-本地已经 `git init` 并完成首次提交，**还没有配置 remote**。建好远程仓库后：
+远程仓库：<https://github.com/qkqwork/YoudaoPen-Wordbook-android>
+
+本机 HTTPS 访问 GitHub 会被重置，仓库配的是 SSH 443 端口：
 
 ```powershell
-git remote add origin <你的仓库地址>
-git branch -M main
+git remote add origin ssh://git@ssh.github.com:443/qkqwork/YoudaoPen-Wordbook-android.git
 git push -u origin main
 ```
 
 `.gitignore` 已排除 `build/`、`android/build/`、`.dart_tool/`；`third_party/flutter_inappwebview_android` 是打了补丁的依赖副本，需要一起提交。
+
+## 更新日志
+
+### v0.6.1（2026-11-29）
+
+- 首屏加载提速：复用 HTTP 连接、`/books` 与 `/words` 并发、返回首页静默刷新
+- 滚动条改为可拖动（track + 加粗 + interactive）
+
+### v0.6.0（2026-11-29）
+
+- 恢复单词本选择页（取消单本直达）
+- 云端词典笔本：云图标 + 「默认」标记、底色略灰、禁止改名删除
+- 首页搜索：按名称过滤单词本，并可全库搜词，结果显示所属单词本标签
+- 多选操作改为右侧竖排圆形按钮，新增取消（X）与系统返回手势退出
+
+### v0.5.0（2026-11-29）
+
+- 新增本地单词本：新建 / 重命名 / 删除，完全离线
+- 多选：批量复制、批量移动（云端仅支持单个）、批量删除
+- 新增「非单词优先」排序，疑似误加条目置顶并加分割线
+- 导出按排序分表：字母分组（中文单独一表）；日期分组（单日 >10 词单独成表，满 7 天或 30 词换表）
+- 修复 PDF 跨页表头错行
+- 修复深色主题下单词卡片背景消失
+
+### v0.4.0（2026-11-29）
+
+- 新增设置页：主题模式（跟随系统 / 浅色 / 深色）+ 6 种主题色
+- 账号管理、调试信息移入设置页
+- 新增关于页
+- PDF 改为纯 Dart 生成并带进度条（原 WebView 打印引擎会卡住）
+- 列表新增滚动条
+
+### v0.3.0（2026-11-29）
+
+- 单词本只有一个时直接进入列表
+- 新增排序：默认 / A→Z / 时间新→旧 / 时间旧→新，导出时可选
+- 初始化 Git 仓库
+
+### v0.2.4（2026-11-29）
+
+- 修复 `/books` 返回空导致「没有单词本」：改为从 `/words` 反推分组
+
+### v0.2.0 – v0.2.3（2026-11-29）
+
+- 修复登录页 `ERR_CLEARTEXT_NOT_PERMITTED`
+- 登录页改为有道官方登录组件（`c.youdao.com`），使用桌面 UA
+- 标题栏展示当前账号；Cookie 去重；新增调试信息面板
+
+### 初版（0.1.x）
+
+- WebView 登录 + Cookie 持久化
+- 单词本 / 单词浏览、添加、删除、移动、搜索
+- 导出 PDF 与 Word
