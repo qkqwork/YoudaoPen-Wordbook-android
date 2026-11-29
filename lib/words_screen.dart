@@ -578,48 +578,72 @@ class _WordsScreenState extends State<WordsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: _selecting ? _selectionBar() : _normalBar(),
-      body: _buildBody(),
-      floatingActionButton: _selecting
-          ? null
-          : FloatingActionButton.extended(
-              onPressed: _addWord,
-              icon: const Icon(Icons.add),
-              label: const Text('添加单词'),
-            ),
+    return PopScope(
+      canPop: !_selecting,
+      onPopInvokedWithResult: (didPop, result) {
+        // 多选状态下按返回（含边缘返回手势）先退出多选，而不是退出页面
+        if (!didPop && _selecting) _exitSelection();
+      },
+      child: Scaffold(
+        appBar: _selecting ? _selectionBar() : _normalBar(),
+        body: Stack(
+          children: [
+            _buildBody(),
+            if (_selecting) _selectionActions(),
+          ],
+        ),
+        floatingActionButton: _selecting
+            ? null
+            : FloatingActionButton.extended(
+                onPressed: _addWord,
+                icon: const Icon(Icons.add),
+                label: const Text('添加单词'),
+              ),
+      ),
+    );
+  }
+
+  /// 多选时右侧一列圆形操作按钮
+  Widget _selectionActions() {
+    return Positioned(
+      right: 16,
+      bottom: 24,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _circleAction(Icons.select_all, '全选', _selectAll),
+          const SizedBox(height: 12),
+          _circleAction(Icons.file_copy_outlined, '复制到',
+              () => _copyWords(_selectedItems)),
+          const SizedBox(height: 12),
+          _circleAction(Icons.drive_file_move_outline, '移动到',
+              () => _moveWords(_selectedItems)),
+          const SizedBox(height: 12),
+          _circleAction(Icons.delete_outline, '删除', _deleteSelected, danger: true),
+          const SizedBox(height: 12),
+          _circleAction(Icons.close, '退出多选', _exitSelection),
+        ],
+      ),
+    );
+  }
+
+  Widget _circleAction(IconData icon, String tooltip, VoidCallback onTap,
+      {bool danger = false}) {
+    final scheme = Theme.of(context).colorScheme;
+    return FloatingActionButton.small(
+      heroTag: 'sel_$tooltip',
+      tooltip: tooltip,
+      backgroundColor: danger ? scheme.errorContainer : scheme.secondaryContainer,
+      foregroundColor: danger ? scheme.onErrorContainer : scheme.onSecondaryContainer,
+      onPressed: onTap,
+      child: Icon(icon, size: 22),
     );
   }
 
   AppBar _selectionBar() {
     return AppBar(
-      leading: IconButton(
-        icon: const Icon(Icons.close),
-        onPressed: _exitSelection,
-      ),
+      automaticallyImplyLeading: false,
       title: Text('已选 ${_selected.length}'),
-      actions: [
-        IconButton(
-          tooltip: '全选',
-          onPressed: _selectAll,
-          icon: const Icon(Icons.select_all),
-        ),
-        IconButton(
-          tooltip: '复制到',
-          onPressed: () => _copyWords(_selectedItems),
-          icon: const Icon(Icons.file_copy_outlined),
-        ),
-        IconButton(
-          tooltip: _isLocal ? '移动到' : '云端不支持批量移动',
-          onPressed: () => _moveWords(_selectedItems),
-          icon: const Icon(Icons.drive_file_move_outline),
-        ),
-        IconButton(
-          tooltip: '删除',
-          onPressed: _deleteSelected,
-          icon: const Icon(Icons.delete_outline),
-        ),
-      ],
     );
   }
 

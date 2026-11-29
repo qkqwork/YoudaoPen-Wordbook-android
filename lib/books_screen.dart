@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'core.dart';
 import 'export_ui.dart';
 import 'local_repo.dart';
-import 'login_screen.dart';
 import 'settings_screen.dart';
 import 'words_screen.dart';
 
@@ -17,12 +16,18 @@ class BooksScreen extends StatefulWidget {
 class _BooksScreenState extends State<BooksScreen> {
   final YoudaoApi _api = YoudaoApi();
   final ScrollController _scroll = ScrollController();
+  final TextEditingController _search = TextEditingController();
 
   List<Book> _cloudBooks = [];
   List<Book> _localBooks = [];
   bool _loading = true;
-  bool _redirecting = false;
   String? _error;
+  String _query = '';
+
+  /// 全量单词缓存，用于「搜索单词」
+  List<_IndexedWord> _wordIndex = [];
+  bool _indexLoading = false;
+  bool _indexReady = false;
 
   @override
   void initState() {
@@ -33,6 +38,7 @@ class _BooksScreenState extends State<BooksScreen> {
   @override
   void dispose() {
     _scroll.dispose();
+    _search.dispose();
     super.dispose();
   }
 
@@ -51,27 +57,54 @@ class _BooksScreenState extends State<BooksScreen> {
       error = e is ApiException ? e.message : '$e';
     }
     if (!mounted) return;
-
-    final all = [...cloud, ..._localBooks];
-    if (all.length == 1 && error == null) {
-      setState(() => _redirecting = true);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
-            builder: (_) => WordsScreen(book: all.first, rootMode: true),
-          ),
-        );
-      });
-      return;
-    }
-
     setState(() {
       _cloudBooks = cloud;
       _localBooks = List.of(LocalRepo.instance.books);
       _error = error;
       _loading = false;
+      _indexReady = false;
+      _wordIndex = [];
     });
+  }
+
+  String _bookName(String id) {
+    for (final b in [..._cloudBooks, ..._localBooks]) {
+      if (b.id == id) return b.name;
+    }
+    if (id == 'DICT_PEN') return '词典笔单词本';
+    return '未知单词本';
+  }
+
+  bool _isDefaultBook(Book b) => b.id == 'DICT_PEN';
+
+  Future<void> _ensureIndex() async {
+    if (_indexReady || _indexLoading) return;
+    setState(() => _indexLoading = true);
+    final index = <_IndexedWord>[];
+    try {
+      final cloud = await _api.allWords();
+      for (final w in cloud) {
+        index.add(_IndexedWord(w, w.bookId.isEmpty ? 'DICT_PEN' : w.bookId));
+      }
+    } catch (_) {
+      // 云端失败就只搜本地
+    }
+    for (final b in _localBooks) {
+      for (final w in LocalRepo.instance.words(b.id)) {
+        index.add(_IndexedWord(w, b.id));
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _wordIndex = index;
+      _indexReady = true;
+      _indexLoading = false;
+    });
+  }
+
+  void _onQueryChanged(String v) {
+    setState(() => _query = v);
+    if (v.trim().isNotEmpty) _ensureIndex();
   }
 
   Future<void> _exportAll() async {
@@ -178,13 +211,11 @@ class _BooksScreenState extends State<BooksScreen> {
     await _load();
   }
 
-  Future<void> _relogin() async {
-    await SessionStore.clear();
-    if (!mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-      (route) => false,
+  Future<void> _openBook(Book b) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => WordsScreen(book: b)),
     );
+    if (mounted) _load();
   }
 
   @override
@@ -221,70 +252,99 @@ class _BooksScreenState extends State<BooksScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _createLocalBook,
         icon: const Icon(Icons.add),
-        label: const Text('本地单词本'),
+        label: const Text('单词本'),
       ),
       body: _buildBody(),
     );
   }
 
   Widget _buildBody() {
-    if (_loading || _redirecting) {
+    if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    final entries = <Widget>[];
+    final q = _query.trim().toLowerCase();
+    final books = [..._cloudBooks, ..._localBooks]
+        .where((b) => q.isEmpty || b.name.toLowerCase().contains(q))
+        .toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+          child: TextField(
+            controller: _search,
+            onChanged: _onQueryChanged,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: '搜索单词本或单词',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.clear, size: 18),
+                      onPressed: () {
+                        _search.clear();
+                        _onQueryChanged('');
+                      },
+                    ),
+              filled: true,
+              fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+        ),
+        Expanded(child: _buildList(books, q)),
+      ],
+    );
+  }
+
+  Widget _buildList(List<Book> books, String q) {
+    final children = <Widget>[];
+
     if (_error != null) {
-      entries.add(Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-        child: Card(
-          child: ListTile(
-            leading: const Icon(Icons.cloud_off),
-            title: const Text('云端单词本读取失败'),
-            subtitle: Text(_error!, style: const TextStyle(fontSize: 12)),
-            trailing: TextButton(onPressed: _load, child: const Text('重试')),
-          ),
+      children.add(Card(
+        child: ListTile(
+          leading: const Icon(Icons.cloud_off),
+          title: const Text('云端单词本读取失败'),
+          subtitle: Text(_error!, style: const TextStyle(fontSize: 12)),
+          trailing: TextButton(onPressed: _load, child: const Text('重试')),
         ),
       ));
-      entries.add(Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Row(
+    }
+
+    final cloud = books.where((b) => !b.isLocal).toList();
+    final local = books.where((b) => b.isLocal).toList();
+
+    if (cloud.isNotEmpty) {
+      children.add(_sectionTitle('云端（有道账号）'));
+      children.addAll(cloud.map(_bookTile));
+    }
+    if (local.isNotEmpty) {
+      children.add(_sectionTitle('本地（只在这台手机上）'));
+      children.addAll(local.map(_bookTile));
+    }
+
+    if (q.isNotEmpty) {
+      children.addAll(_wordResults(q));
+    }
+
+    if (children.isEmpty) {
+      children.add(Padding(
+        padding: const EdgeInsets.only(top: 80),
+        child: Column(
           children: [
-            const Expanded(child: Text('本地单词本不受影响，仍可正常使用',
-                style: TextStyle(fontSize: 12, color: Colors.grey))),
-            TextButton(onPressed: _relogin, child: const Text('重新登录')),
+            const Icon(Icons.search_off, size: 48, color: Colors.grey),
+            const SizedBox(height: 12),
+            Text('没有找到「$_query」', style: const TextStyle(color: Colors.grey)),
           ],
-        ),
-      ));
-    }
-
-    if (_cloudBooks.isNotEmpty) {
-      entries.add(_sectionTitle('云端（有道账号）'));
-      for (final b in _cloudBooks) {
-        entries.add(_bookTile(b));
-      }
-    }
-
-    if (_localBooks.isNotEmpty) {
-      entries.add(_sectionTitle('本地（只在这台手机上）'));
-      for (final b in _localBooks) {
-        entries.add(_bookTile(b));
-      }
-    }
-
-    if (entries.isEmpty) {
-      entries.add(const Padding(
-        padding: EdgeInsets.only(top: 100),
-        child: Center(
-          child: Column(
-            children: [
-              Icon(Icons.menu_book_outlined, size: 56, color: Colors.grey),
-              SizedBox(height: 12),
-              Text('还没有单词本', style: TextStyle(color: Colors.grey)),
-              SizedBox(height: 6),
-              Text('点右下角新建一个本地单词本，或用词典笔同步云端单词',
-                  style: TextStyle(fontSize: 12, color: Colors.grey)),
-            ],
-          ),
         ),
       ));
     }
@@ -296,11 +356,108 @@ class _BooksScreenState extends State<BooksScreen> {
         thumbVisibility: true,
         child: ListView(
           controller: _scroll,
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
-          children: entries,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 96),
+          children: children,
         ),
       ),
     );
+  }
+
+  List<Widget> _wordResults(String q) {
+    if (!_indexReady) {
+      return [
+        _sectionTitle('包含「$_query」的单词'),
+        const Padding(
+          padding: EdgeInsets.all(20),
+          child: Center(
+            child: SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+          ),
+        ),
+      ];
+    }
+
+    final matched = <String, List<_IndexedWord>>{};
+    for (final entry in _wordIndex) {
+      final word = entry.item.word.toLowerCase();
+      if (word.contains(q)) {
+        matched.putIfAbsent(word, () => []).add(entry);
+      }
+    }
+    if (matched.isEmpty) return [];
+
+    final keys = matched.keys.toList()..sort();
+    return [
+      _sectionTitle('包含「$_query」的单词（${keys.length}）'),
+      for (final key in keys.take(60)) ..._wordCard(key, matched[key]!),
+    ];
+  }
+
+  List<Widget> _wordCard(String key, List<_IndexedWord> entries) {
+    final first = entries.first.item;
+    final bookNames = <String>[];
+    for (final e in entries) {
+      final name = _bookName(e.bookId);
+      if (!bookNames.contains(name)) bookNames.add(name);
+    }
+
+    return [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Card(
+          margin: EdgeInsets.zero,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () {
+              final book = [..._cloudBooks, ..._localBooks]
+                  .where((b) => b.id == entries.first.bookId)
+                  .toList();
+              if (book.isNotEmpty) _openBook(book.first);
+            },
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(first.word,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                  if (first.trans.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        first.trans,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant),
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final name in bookNames)
+                        _BookTag(
+                          name: name,
+                          isLocal: entries
+                              .firstWhere((e) => _bookName(e.bookId) == name)
+                              .bookId
+                              .startsWith('local_'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ];
   }
 
   Widget _sectionTitle(String text) {
@@ -318,27 +475,50 @@ class _BooksScreenState extends State<BooksScreen> {
   }
 
   Widget _bookTile(Book b) {
+    final theme = Theme.of(context);
+    final isDefault = _isDefaultBook(b);
     final count = b.isLocal ? LocalRepo.instance.count(b.id) : b.count;
+
+    // 云端词典笔本：比主题色略灰一点，并标记为默认
+    final Color cardColor = isDefault
+        ? Color.alphaBlend(
+            theme.colorScheme.onSurface.withValues(alpha: 0.05),
+            theme.colorScheme.surface,
+          )
+        : (theme.cardTheme.color ?? theme.colorScheme.surface);
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Card(
         margin: EdgeInsets.zero,
+        color: cardColor,
         child: ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           leading: CircleAvatar(
             backgroundColor: b.isLocal
-                ? Theme.of(context).colorScheme.tertiaryContainer
-                : Theme.of(context).colorScheme.primaryContainer,
+                ? theme.colorScheme.tertiaryContainer
+                : theme.colorScheme.primaryContainer,
             child: Icon(
               b.isLocal ? Icons.phone_android : Icons.cloud_outlined,
               color: b.isLocal
-                  ? Theme.of(context).colorScheme.onTertiaryContainer
-                  : Theme.of(context).colorScheme.onPrimaryContainer,
+                  ? theme.colorScheme.onTertiaryContainer
+                  : theme.colorScheme.onPrimaryContainer,
             ),
           ),
-          title: Text(b.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-          subtitle: Text('$count 个单词',
-              style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          title: Row(
+            children: [
+              Flexible(child: Text(b.name, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600))),
+              if (isDefault) ...[
+                const SizedBox(width: 6),
+                _Badge(text: '默认', color: theme.colorScheme.primary),
+              ],
+            ],
+          ),
+          subtitle: Text(
+            b.isLocal ? '$count 个单词 · 本地' : '$count 个单词 · 云端${isDefault ? ' · 不可修改' : ''}',
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
           trailing: b.isLocal
               ? PopupMenuButton<String>(
                   onSelected: (v) {
@@ -351,13 +531,63 @@ class _BooksScreenState extends State<BooksScreen> {
                   ],
                 )
               : const Icon(Icons.chevron_right, color: Colors.grey),
-          onTap: () async {
-            await Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => WordsScreen(book: b)),
-            );
-            if (mounted) _load();
-          },
+          onTap: () => _openBook(b),
         ),
+      ),
+    );
+  }
+}
+
+class _IndexedWord {
+  const _IndexedWord(this.item, this.bookId);
+
+  final WordItem item;
+  final String bookId;
+}
+
+class _Badge extends StatelessWidget {
+  const _Badge({required this.text, required this.color});
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(text, style: TextStyle(fontSize: 10, color: color)),
+    );
+  }
+}
+
+class _BookTag extends StatelessWidget {
+  const _BookTag({required this.name, required this.isLocal});
+
+  final String name;
+  final bool isLocal;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = isLocal ? scheme.tertiary : scheme.primary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(isLocal ? Icons.phone_android : Icons.cloud_outlined, size: 11, color: color),
+          const SizedBox(width: 4),
+          Text(name, style: TextStyle(fontSize: 10, color: color)),
+        ],
       ),
     );
   }
