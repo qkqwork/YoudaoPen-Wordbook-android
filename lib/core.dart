@@ -276,11 +276,16 @@ class YoudaoApi {
     return uri.replace(queryParameters: params);
   }
 
+  /// 全局复用一个 Client，复用 TCP/TLS 连接，避免每次请求重新握手（首屏提速明显）
+  static final http.Client _client = http.Client();
+
   Future<Map<String, dynamic>> _getJson(
     String path, [
     Map<String, String>? params,
   ]) async {
-    final resp = await http.get(_uri(path, params), headers: _headers).timeout(_timeout);
+    final resp = await _client
+        .get(_uri(path, params), headers: _headers)
+        .timeout(_timeout);
     return _decode(resp);
   }
 
@@ -348,8 +353,23 @@ class YoudaoApi {
   String _clip(String s, [int max = 420]) =>
       s.length <= max ? s : '${s.substring(0, max)}…';
 
+  /// 单词本列表。
+  /// `/books` 和 `/words?limit=50` 并发发出：前者有数据就直接用，
+  /// 没有（词典笔账号常见）就用后者反推，两个请求同时在飞，首屏少一个来回。
   Future<List<Book>> books() async {
-    final d = await _getJson('/wordbook/webapi/books');
+    final booksFuture = _getJson('/wordbook/webapi/books')
+        .then(_parseBooks)
+        .catchError((_) => <Book>[]);
+    final wordsFuture = words(limit: 50, offset: 0)
+        .catchError((_) => const WordPage(items: [], total: 0));
+
+    final results = await Future.wait<Object>([booksFuture, wordsFuture]);
+    final books = results[0] as List<Book>;
+    if (books.isNotEmpty) return books;
+    return _booksFromPage(results[1] as WordPage);
+  }
+
+  List<Book> _parseBooks(Map<String, dynamic> d) {
     final data = d['data'];
     final List raw;
     if (data is List) {
@@ -359,21 +379,14 @@ class YoudaoApi {
     } else {
       raw = const [];
     }
-    final books = raw
+    return raw
         .whereType<Map>()
         .map((e) => Book.fromJson(e.cast<String, dynamic>()))
         .where((b) => b.id.isNotEmpty)
         .toList();
-
-    // 有些账号（尤其是词典笔同步上来的 DICT_PEN 本）在 /books 里查不到，
-    // 但 /words 是正常的（bookId=DICT_PEN、bookName=null）。
-    // 这时从单词数据反推出单词本列表，避免「有 471 个词却显示没有单词本」。
-    if (books.isEmpty) return _booksFromWords();
-    return books;
   }
 
-  Future<List<Book>> _booksFromWords() async {
-    final page = await words(limit: 100, offset: 0);
+  List<Book> _booksFromPage(WordPage page) {
     if (page.items.isEmpty) return const [];
 
     final byId = <String, Book>{};
@@ -387,7 +400,7 @@ class YoudaoApi {
         isDefault: id == 'default',
       );
     }
-    // 只有一个分组时，用 total 校准数量（首屏只取了 100 条）
+    // 只有一个分组时，用 total 校准数量（首屏只取了 50 条）
     if (byId.length == 1) {
       final only = byId.values.first;
       byId[only.id] = Book(

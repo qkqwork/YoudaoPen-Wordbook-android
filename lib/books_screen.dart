@@ -42,11 +42,13 @@ class _BooksScreenState extends State<BooksScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     _localBooks = List.of(LocalRepo.instance.books);
 
     List<Book> cloud = [];
@@ -62,8 +64,10 @@ class _BooksScreenState extends State<BooksScreen> {
       _localBooks = List.of(LocalRepo.instance.books);
       _error = error;
       _loading = false;
-      _indexReady = false;
-      _wordIndex = [];
+      if (!silent) {
+        _indexReady = false;
+        _wordIndex = [];
+      }
     });
   }
 
@@ -215,7 +219,7 @@ class _BooksScreenState extends State<BooksScreen> {
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => WordsScreen(book: b)),
     );
-    if (mounted) _load();
+    if (mounted) _load(silent: true);
   }
 
   @override
@@ -259,7 +263,8 @@ class _BooksScreenState extends State<BooksScreen> {
   }
 
   Widget _buildBody() {
-    if (_loading) {
+    // 已经有数据时不要整页 loading（返回本页、下拉刷新都是静默刷新）
+    if (_loading && _cloudBooks.isEmpty && _localBooks.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
 
@@ -350,10 +355,14 @@ class _BooksScreenState extends State<BooksScreen> {
     }
 
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => _load(),
       child: Scrollbar(
         controller: _scroll,
         thumbVisibility: true,
+        trackVisibility: true,
+        interactive: true,
+        thickness: 8,
+        radius: const Radius.circular(4),
         child: ListView(
           controller: _scroll,
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 96),

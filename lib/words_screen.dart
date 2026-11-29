@@ -779,6 +779,10 @@ class _WordsScreenState extends State<WordsScreen> {
             child: Scrollbar(
               controller: _scroll,
               thumbVisibility: true,
+              trackVisibility: true,
+              interactive: true,
+              thickness: 8,
+              radius: const Radius.circular(4),
               child: ListView.separated(
                 controller: _scroll,
                 physics: const AlwaysScrollableScrollPhysics(),
