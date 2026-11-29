@@ -6,14 +6,15 @@
 
 | 模块 | 说明 |
 | --- | --- |
-| 登录 | 内嵌 WebView 打开 `dict.youdao.com`，支持手机号验证码 / 微信扫码；登录成功后自动读取 Cookie 并保存，下次打开免登录。也支持手动粘贴 Cookie |
-| 单词本 | 列表展示账号下所有单词本及词数 |
+| 登录 | 内置 WebView 打开有道官方登录页 `c.youdao.com/common-login-web`（桌面 UA），登录后自动抓取并持久化 Cookie；也支持手动粘贴 Cookie |
+| 单词本 | 账号下**只有一个**单词本时直接进列表，不再多一层选择页；多个时展示分组 |
 | 单词 | 分页加载、下拉刷新、本地搜索（单词 / 释义）、左滑删除 |
+| 排序 | 默认顺序 / 字母 A→Z / 时间新→旧 / 时间旧→新，列表与导出共用同一套排序 |
 | 增 | 底部「添加单词」按钮，写入当前单词本 |
 | 删 | 左滑或点击条目 → 删除（二次确认） |
 | 改 | 点击条目 → 移动到其他单词本 |
 | 查 | 顶部搜索框实时过滤 |
-| 导出 | PDF（系统打印引擎渲染，中文用系统字体，不需要打包字体）/ Word `.docx`（手写 OOXML） |
+| 导出 | 先选排序、再选格式：PDF（系统打印引擎渲染，中文用系统字体）/ Word `.docx`（手写 OOXML），表头会记录排序方式 |
 | 分享 | 生成文件后调起系统分享面板，可存到文件 / 发微信 / 打印 |
 
 ## 数据来源
@@ -110,3 +111,15 @@ adb install -r "D:\DSHworkspace\dist\词典笔单词本-v0.2.0.apk"
 
 `versionCode` 与版本名无关，**每次构建都 +1**，保证能直接覆盖安装。
 APK 文件名跟 `versionName` 一致，旧的构建产物随手删掉，`dist/` 里只留最新一版。
+
+## 仓库
+
+本地已经 `git init` 并完成首次提交，**还没有配置 remote**。建好远程仓库后：
+
+```powershell
+git remote add origin <你的仓库地址>
+git branch -M main
+git push -u origin main
+```
+
+`.gitignore` 已排除 `build/`、`android/build/`、`.dart_tool/`；`third_party/flutter_inappwebview_android` 是打了补丁的依赖副本，需要一起提交。
