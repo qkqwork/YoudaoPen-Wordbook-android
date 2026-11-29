@@ -3,23 +3,26 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:printing/printing.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
 import 'core.dart';
 
+// ---------------------------------------------------------------------------
+// DOCX（手写 OOXML，不依赖额外模板）
+// ---------------------------------------------------------------------------
+
+/// XML 转义（Word 文档里所有文本都要过一遍）
 String _esc(String s) => s
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&apos;');
-
-// ---------------------------------------------------------------------------
-// DOCX（手写 OOXML，不依赖额外模板）
-// ---------------------------------------------------------------------------
 
 String _run(String text, {bool bold = false, int size = 21}) {
   final props = StringBuffer()
@@ -125,54 +128,102 @@ Uint8List buildDocx({
 }
 
 // ---------------------------------------------------------------------------
-// PDF（走系统 WebView 打印，中文用系统字体，不需要打包字体文件）
+// PDF（纯 Dart 生成，内置思源黑体子集字体，不依赖 WebView 打印引擎）
 // ---------------------------------------------------------------------------
 
-String buildHtml({
+pw.Font? _cjkFont;
+
+Future<pw.Font> _loadCjkFont() async {
+  if (_cjkFont != null) return _cjkFont!;
+  final data = await rootBundle.load('assets/fonts/NotoSansSC.ttf');
+  _cjkFont = pw.Font.ttf(data);
+  return _cjkFont!;
+}
+
+/// [onProgress] 会收到 0.0 ~ 1.0 的进度，用于界面上的进度条。
+Future<Uint8List> buildPdf({
   required List<WordItem> items,
   required String title,
   String subtitle = '',
-}) {
+  void Function(double value)? onProgress,
+}) async {
+  onProgress?.call(0.02);
+  final font = await _loadCjkFont();
+  onProgress?.call(0.10);
+
   final now = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
   final meta = '共 ${items.length} 个单词 ｜ 导出于 $now'
       '${subtitle.isEmpty ? '' : ' ｜ 排序：$subtitle'}';
-  final rows = StringBuffer();
-  for (var i = 0; i < items.length; i++) {
-    final w = items[i];
-    rows.write('<tr><td class="n">${i + 1}</td>'
-        '<td class="w">${_esc(w.word)}</td>'
-        '<td>${_esc(w.trans)}</td></tr>');
-  }
-  return '''<!DOCTYPE html>
-<html><head><meta charset="utf-8"/>
-<style>
-  body{font-family:"Noto Sans CJK SC","Noto Sans SC","Source Han Sans SC","Microsoft YaHei",sans-serif;
-       font-size:11pt;color:#222;margin:0;}
-  h1{font-size:19pt;margin:0 0 2mm;color:#1F4E79;}
-  .meta{color:#666;font-size:9pt;margin-bottom:5mm;}
-  table{width:100%;border-collapse:collapse;}
-  th,td{border:0.3mm solid #ccc;padding:1.2mm 2mm;vertical-align:top;text-align:left;}
-  th{background:#1F4E79;color:#fff;}
-  td.n{width:8mm;color:#888;text-align:center;}
-  td.w{width:42mm;font-weight:600;}
-  tr:nth-child(even) td{background:#F2F6FB;}
-</style></head>
-<body>
-  <h1>${_esc(title)}</h1>
-  <div class="meta">$meta</div>
-  <table><thead><tr><th>#</th><th>单词</th><th>释义</th></tr></thead>
-  <tbody>$rows</tbody></table>
-</body></html>''';
-}
 
-Future<Uint8List?> buildPdf({
-  required List<WordItem> items,
-  required String title,
-  String subtitle = '',
-}) {
-  return Printing.convertHtml(
-    html: buildHtml(items: items, title: title, subtitle: subtitle),
+  final doc = pw.Document(
+    theme: pw.ThemeData.withFont(base: font, bold: font),
   );
+
+  final widgets = <pw.Widget>[
+    pw.Text(title, style: pw.TextStyle(fontSize: 19, fontWeight: pw.FontWeight.bold)),
+    pw.SizedBox(height: 2),
+    pw.Text(meta, style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey700)),
+    pw.SizedBox(height: 8),
+  ];
+
+  // 表格按块拆开，MultiPage 才能在页与页之间自动分页
+  const perChunk = 18;
+  final total = items.length;
+  for (var i = 0; i < total; i += perChunk) {
+    final end = (i + perChunk < total) ? i + perChunk : total;
+    final chunk = items.sublist(i, end);
+    widgets.add(
+      pw.TableHelper.fromTextArray(
+        headers: i == 0 ? const ['#', '单词', '释义'] : null,
+        data: [
+          for (var j = 0; j < chunk.length; j++)
+            ['${i + j + 1}', chunk[j].word, chunk[j].trans],
+        ],
+        headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF1F4E79)),
+        headerStyle: pw.TextStyle(
+          color: PdfColors.white,
+          fontSize: 9,
+          fontWeight: pw.FontWeight.bold,
+        ),
+        cellStyle: const pw.TextStyle(fontSize: 9),
+        cellAlignments: {
+          0: pw.Alignment.center,
+          1: pw.Alignment.centerLeft,
+          2: pw.Alignment.centerLeft,
+        },
+        columnWidths: {
+          0: const pw.FixedColumnWidth(24),
+          1: const pw.FixedColumnWidth(118),
+          2: const pw.FlexColumnWidth(),
+        },
+        cellPadding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+        border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
+        oddRowDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFFF2F6FB)),
+      ),
+    );
+    widgets.add(pw.SizedBox(height: 10));
+    onProgress?.call(0.10 + 0.55 * (end / total));
+  }
+
+  doc.addPage(
+    pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.fromLTRB(28, 28, 28, 26),
+      build: (_) => widgets,
+      footer: (ctx) => pw.Align(
+        alignment: pw.Alignment.centerRight,
+        child: pw.Text(
+          '${ctx.pageNumber} / ${ctx.pagesCount}',
+          style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600),
+        ),
+      ),
+    ),
+  );
+
+  onProgress?.call(0.70);
+  final bytes = await doc.save();
+  onProgress?.call(1.0);
+  return bytes;
 }
 
 // ---------------------------------------------------------------------------

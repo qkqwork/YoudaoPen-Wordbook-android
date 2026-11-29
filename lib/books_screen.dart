@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'core.dart';
 import 'export_ui.dart';
 import 'login_screen.dart';
+import 'settings_screen.dart';
 import 'words_screen.dart';
 
 class BooksScreen extends StatefulWidget {
@@ -14,6 +15,7 @@ class BooksScreen extends StatefulWidget {
 
 class _BooksScreenState extends State<BooksScreen> {
   final YoudaoApi _api = YoudaoApi();
+  final ScrollController _scroll = ScrollController();
 
   List<Book> _books = [];
   bool _loading = true;
@@ -24,6 +26,12 @@ class _BooksScreenState extends State<BooksScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -93,19 +101,7 @@ class _BooksScreenState extends State<BooksScreen> {
     }
   }
 
-  Future<void> _logout() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('退出登录'),
-        content: const Text('会清除本机保存的 Cookie，重新登录后单词不受影响。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('退出')),
-        ],
-      ),
-    );
-    if (ok != true) return;
+  Future<void> _relogin() async {
     await SessionStore.clear();
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
@@ -132,63 +128,20 @@ class _BooksScreenState extends State<BooksScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: '刷新',
-            onPressed: _loading ? null : _load,
-            icon: const Icon(Icons.refresh),
+            tooltip: '导出全部单词',
+            onPressed: _loading ? null : _exportAll,
+            icon: const Icon(Icons.ios_share),
           ),
-          PopupMenuButton<String>(
-            onSelected: (v) {
-              if (v == 'export') _exportAll();
-              if (v == 'debug') _showDebug();
-              if (v == 'logout') _logout();
-            },
-            itemBuilder: (ctx) => const [
-              PopupMenuItem(value: 'export', child: Text('导出全部单词')),
-              PopupMenuItem(value: 'debug', child: Text('调试信息')),
-              PopupMenuItem(value: 'logout', child: Text('退出登录 / 切换账号')),
-            ],
+          IconButton(
+            tooltip: '设置',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SettingsScreen()),
+            ),
+            icon: const Icon(Icons.settings_outlined),
           ),
         ],
       ),
       body: _buildBody(),
-    );
-  }
-
-  Future<void> _showDebug() async {
-    final api = YoudaoApi();
-    String text;
-    try {
-      text = await api.debugReport();
-    } catch (e) {
-      text = '采集失败：$e';
-    }
-    if (!mounted) return;
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('调试信息'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              text,
-              style: const TextStyle(fontSize: 11, height: 1.4),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _relogin() async {
-    await SessionStore.clear();
-    if (!mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-      (route) => false,
     );
   }
 
@@ -245,8 +198,10 @@ class _BooksScreenState extends State<BooksScreen> {
             ),
             Center(
               child: TextButton(
-                onPressed: _showDebug,
-                child: const Text('查看调试信息'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                ),
+                child: const Text('打开设置'),
               ),
             ),
           ],
@@ -256,37 +211,39 @@ class _BooksScreenState extends State<BooksScreen> {
 
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-        itemCount: _books.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 8),
-        itemBuilder: (ctx, i) {
-          final b = _books[i];
-          return Card(
-            elevation: 0,
-            margin: EdgeInsets.zero,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: const BorderSide(color: Color(0xFFE8ECF2)),
-            ),
-            child: ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              leading: CircleAvatar(
-                backgroundColor: const Color(0xFFEAF1FA),
-                child: const Icon(Icons.auto_stories_outlined, color: Color(0xFF1F4E79)),
+      child: Scrollbar(
+        controller: _scroll,
+        thumbVisibility: true,
+        child: ListView.separated(
+          controller: _scroll,
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+          itemCount: _books.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 8),
+          itemBuilder: (ctx, i) {
+            final b = _books[i];
+            return Card(
+              margin: EdgeInsets.zero,
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                leading: CircleAvatar(
+                  backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                  child: Icon(Icons.auto_stories_outlined,
+                      color: Theme.of(context).colorScheme.onPrimaryContainer),
+                ),
+                title: Text(b.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text('${b.count} 个单词',
+                    style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+                onTap: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => WordsScreen(book: b)),
+                  );
+                  if (mounted) _load();
+                },
               ),
-              title: Text(b.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: Text('${b.count} 个单词', style: const TextStyle(fontSize: 12, color: Colors.grey)),
-              trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-              onTap: () async {
-                await Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => WordsScreen(book: b)),
-                );
-                if (mounted) _load();
-              },
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }

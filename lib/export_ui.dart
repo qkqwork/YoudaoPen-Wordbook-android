@@ -42,7 +42,7 @@ Future<WordSort?> pickWordSort(
   );
 }
 
-/// 导出流程：选排序 → 选格式 → 生成 → 系统分享。
+/// 导出流程：选排序 → 选格式 → 生成（带进度）→ 系统分享。
 Future<void> exportWords(
   BuildContext context, {
   required List<WordItem> items,
@@ -101,16 +101,37 @@ Future<void> exportWords(
 
   final messenger = ScaffoldMessenger.of(context);
   final navigator = Navigator.of(context);
+  final progress = ValueNotifier<double>(0);
+  final label = format == ExportFormat.pdf ? 'PDF' : 'Word';
+
   showDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => const AlertDialog(
-      content: Row(
+    builder: (_) => AlertDialog(
+      title: Row(
         children: [
-          SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
-          SizedBox(width: 16),
-          Text('正在生成…'),
+          Expanded(child: Text('正在生成 $label')),
+          const SizedBox(width: 8),
         ],
+      ),
+      content: ValueListenableBuilder<double>(
+        valueListenable: progress,
+        builder: (_, value, __) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            LinearProgressIndicator(
+              value: value > 0 && value < 1 ? value : null,
+              minHeight: 6,
+              borderRadius: BorderRadius.circular(3),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '${sorted.length} 个单词 ｜ ${(value * 100).clamp(0, 100).toStringAsFixed(0)}%',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ],
+        ),
       ),
     ),
   );
@@ -119,20 +140,21 @@ Future<void> exportWords(
     Uint8List bytes;
     String ext;
     if (format == ExportFormat.pdf) {
-      final out = await buildPdf(
+      bytes = await buildPdf(
         items: sorted,
         title: title,
         subtitle: wordSortLabel(order),
+        onProgress: (v) => progress.value = v,
       );
-      if (out == null) throw Exception('PDF 生成失败');
-      bytes = out;
       ext = 'pdf';
     } else {
+      progress.value = 0.3;
       bytes = buildDocx(
         items: sorted,
         title: title,
         subtitle: wordSortLabel(order),
       );
+      progress.value = 1;
       ext = 'docx';
     }
     final file = await writeTempFile(bytes, '${safeFileName(title)}.$ext');

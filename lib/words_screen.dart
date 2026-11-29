@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'core.dart';
 import 'export_ui.dart';
-import 'login_screen.dart';
+import 'settings_screen.dart';
 
 class WordsScreen extends StatefulWidget {
   const WordsScreen({super.key, required this.book, this.rootMode = false});
@@ -115,27 +115,6 @@ class _WordsScreenState extends State<WordsScreen> {
     while (!_done && _error == null && mounted) {
       await _loadMore();
     }
-  }
-
-  Future<void> _logout() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('退出登录'),
-        content: const Text('会清除本机保存的 Cookie，重新登录后单词不受影响。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('退出')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    await SessionStore.clear();
-    if (!mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-      (route) => false,
-    );
   }
 
   void _toast(String msg) {
@@ -354,17 +333,13 @@ class _WordsScreenState extends State<WordsScreen> {
             onPressed: _export,
             icon: const Icon(Icons.ios_share),
           ),
-          if (widget.rootMode)
-            PopupMenuButton<String>(
-              onSelected: (v) {
-                if (v == 'refresh') _reload();
-                if (v == 'logout') _logout();
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'refresh', child: Text('刷新')),
-                PopupMenuItem(value: 'logout', child: Text('退出登录 / 切换账号')),
-              ],
+          IconButton(
+            tooltip: '设置',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SettingsScreen()),
             ),
+            icon: const Icon(Icons.settings_outlined),
+          ),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(58),
@@ -387,7 +362,7 @@ class _WordsScreenState extends State<WordsScreen> {
                         },
                       ),
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: Theme.of(context).colorScheme.surface,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: const BorderSide(color: Color(0xFFE6E6E6)),
@@ -479,31 +454,34 @@ class _WordsScreenState extends State<WordsScreen> {
         Expanded(
           child: RefreshIndicator(
             onRefresh: _reload,
-            child: ListView.separated(
+            child: Scrollbar(
               controller: _scroll,
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 96),
-              itemCount: list.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 6),
-              itemBuilder: (ctx, i) {
-                final w = list[i];
-                return Dismissible(
-                  key: ValueKey(w.id.isEmpty ? '${w.word}_$i' : w.id),
-                  direction: DismissDirection.endToStart,
-                  background: Container(
-                    alignment: Alignment.centerRight,
-                    padding: const EdgeInsets.only(right: 20),
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade400,
-                      borderRadius: BorderRadius.circular(12),
+              thumbVisibility: true,
+              child: ListView.separated(
+                controller: _scroll,
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 96),
+                itemCount: list.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 6),
+                itemBuilder: (ctx, i) {
+                  final w = list[i];
+                  return Dismissible(
+                    key: ValueKey(w.id.isEmpty ? '${w.word}_$i' : w.id),
+                    direction: DismissDirection.endToStart,
+                    background: Container(
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.only(right: 20),
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade400,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(Icons.delete, color: Colors.white),
                     ),
-                    child: const Icon(Icons.delete, color: Colors.white),
-                  ),
-                  confirmDismiss: (_) => _confirmDelete(w),
-                  child: Material(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    child: InkWell(
+                    confirmDismiss: (_) => _confirmDelete(w),
+                    child: Material(
+                      color: Theme.of(context).colorScheme.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      child: InkWell(
                       borderRadius: BorderRadius.circular(12),
                       onTap: () => _showActions(w),
                       child: Padding(
@@ -544,8 +522,9 @@ class _WordsScreenState extends State<WordsScreen> {
                       ),
                     ),
                   ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
         ),

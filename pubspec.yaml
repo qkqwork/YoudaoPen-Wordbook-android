@@ -1,7 +1,7 @@
 name: youdao_wordbook
 description: 有道词典笔单词本管理与导出
 publish_to: 'none'
-version: 0.3.0+8
+version: 0.4.0+9
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -14,7 +14,7 @@ dependencies:
   flutter_inappwebview: ^6.1.5
   path_provider: ^2.1.4
   share_plus: ^10.1.4
-  printing: ^5.13.4
+  pdf: ^3.11.1
   archive: ^3.6.1
   intl: ^0.19.0
   cupertino_icons: ^1.0.8
@@ -37,3 +37,5 @@ dependency_overrides:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/fonts/NotoSansSC.ttf
