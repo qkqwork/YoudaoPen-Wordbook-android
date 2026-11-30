@@ -9,8 +9,8 @@ class DragScrollbar extends StatefulWidget {
   const DragScrollbar({
     super.key,
     required this.controller,
-    this.width = 34,
-    this.thumbWidth = 14,
+    this.width = 28,
+    this.thumbWidth = 12,
     this.minThumbHeight = 64,
     this.alwaysVisible = true,
   });

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'cache.dart';
 import 'core.dart';
 import 'drag_scrollbar.dart';
 import 'export_ui.dart';
@@ -33,7 +34,16 @@ class _BooksScreenState extends State<BooksScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
+    final cache = DataCache.instance;
+    // 冷启动先用磁盘缓存渲染，避免白屏
+    if (cache.hasBooks) {
+      _cloudBooks = List.of(cache.books);
+      _loading = false;
+    }
+    if (cache.hasBooks) {
+      _localBooks = List.of(LocalRepo.instance.books);
+    }
+    _load(silent: cache.hasBooks, force: !cache.refreshedThisLaunch);
   }
 
   @override
@@ -43,25 +53,41 @@ class _BooksScreenState extends State<BooksScreen> {
     super.dispose();
   }
 
-  Future<void> _load({bool silent = false}) async {
-    if (!silent) {
+  /// [force] 忽略 5 分钟缓存；[silent] 不显示整页 loading
+  Future<void> _load({bool silent = false, bool force = false}) async {
+    _localBooks = List.of(LocalRepo.instance.books);
+    final cache = DataCache.instance;
+
+    // 5 分钟内且不是强制刷新 → 直接用缓存
+    if (!force && cache.booksFresh) {
+      if (mounted) {
+        setState(() {
+          _cloudBooks = List.of(cache.books);
+          _localBooks = List.of(LocalRepo.instance.books);
+          _loading = false;
+        });
+      }
+      return;
+    }
+
+    if (!silent && _cloudBooks.isEmpty) {
       setState(() {
         _loading = true;
         _error = null;
       });
     }
-    _localBooks = List.of(LocalRepo.instance.books);
 
     List<Book> cloud = [];
     String? error;
     try {
       cloud = await _api.books();
+      await cache.saveBooks(cloud);
     } catch (e) {
       error = e is ApiException ? e.message : '$e';
     }
     if (!mounted) return;
     setState(() {
-      _cloudBooks = cloud;
+      _cloudBooks = cloud.isEmpty && error != null ? cache.books : cloud;
       _localBooks = List.of(LocalRepo.instance.books);
       _error = error;
       _loading = false;
@@ -241,6 +267,11 @@ class _BooksScreenState extends State<BooksScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: '刷新',
+            onPressed: _loading ? null : () => _load(force: true),
+            icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
             tooltip: '导出全部单词',
             onPressed: _loading ? null : _exportAll,
             icon: const Icon(Icons.ios_share),
@@ -361,7 +392,7 @@ class _BooksScreenState extends State<BooksScreen> {
         children: [
           ListView(
             controller: _scroll,
-            padding: const EdgeInsets.fromLTRB(12, 0, 40, 96),
+            padding: const EdgeInsets.fromLTRB(12, 0, 20, 96),
             children: children,
           ),
           Positioned(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'cache.dart';
 import 'core.dart';
 import 'drag_scrollbar.dart';
 import 'export_ui.dart';
@@ -32,6 +33,8 @@ class _WordsScreenState extends State<WordsScreen> {
   final List<WordItem> _items = [];
   int _total = 0;
   bool _loading = false;
+  // 全量加载后恒为 true，保留字段便于后续做增量刷新
+  // ignore: unused_field
   bool _done = false;
   String? _error;
   String _query = '';
@@ -45,13 +48,7 @@ class _WordsScreenState extends State<WordsScreen> {
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(() {
-      if (!_scroll.hasClients) return;
-      if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 400) {
-        _loadMore();
-      }
-    });
-    _reload();
+    _openWithCache();
   }
 
   @override
@@ -65,42 +62,60 @@ class _WordsScreenState extends State<WordsScreen> {
   // 数据
   // ---------------------------------------------------------------------
 
-  Future<void> _reload() async {
+  /// 进入单词本时一次性拉全量（搜索需要全量），5 分钟内走缓存。
+  Future<void> _reload({bool force = false}) async {
+    if (_isLocal) {
+      final words = LocalRepo.instance.words(widget.book.id);
+      if (!mounted) return;
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(words);
+        _total = words.length;
+        _done = true;
+        _error = null;
+        _loading = false;
+        _selected.clear();
+        _selecting = false;
+      });
+      return;
+    }
+
+    final cache = DataCache.instance;
+    if (!force && cache.wordsFresh(widget.book.id)) {
+      final cached = cache.words[widget.book.id]!;
+      if (!mounted) return;
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(cached);
+        _total = cached.length;
+        _done = true;
+        _error = null;
+        _loading = false;
+        _selected.clear();
+        _selecting = false;
+      });
+      return;
+    }
+
     setState(() {
-      _items.clear();
-      _done = false;
+      _loading = true;
       _error = null;
-      _total = 0;
       _selected.clear();
       _selecting = false;
     });
 
-    if (_isLocal) {
-      final words = LocalRepo.instance.words(widget.book.id);
-      setState(() {
-        _items.addAll(words);
-        _total = words.length;
-        _done = true;
-      });
-      return;
-    }
-    await _loadMore();
-  }
-
-  Future<void> _loadMore() async {
-    if (_isLocal || _loading || _done || _error != null) return;
-    setState(() => _loading = true);
     try {
-      final page = await _api.words(
-        bookId: widget.book.id,
-        offset: _items.length,
-        limit: 100,
-      );
+      final all = await _api.allWords(bookId: widget.book.id);
+      cache.saveWords(widget.book.id, all);
       if (!mounted) return;
       setState(() {
-        _items.addAll(page.items);
-        _total = page.total;
-        if (page.items.isEmpty || _items.length >= page.total) _done = true;
+        _items
+          ..clear()
+          ..addAll(all);
+        _total = all.length;
+        _done = true;
       });
     } catch (e) {
       if (!mounted) return;
@@ -108,6 +123,23 @@ class _WordsScreenState extends State<WordsScreen> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// 有缓存时先把缓存显示出来，再后台刷新
+  Future<void> _openWithCache() async {
+    final cache = DataCache.instance;
+    final cached = cache.words[widget.book.id];
+    if (!_isLocal && cached != null) {
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(cached);
+        _total = cached.length;
+        _done = true;
+        _loading = false;
+      });
+    }
+    await _reload(force: false);
   }
 
   List<WordItem>? _sortedCache;
@@ -152,11 +184,6 @@ class _WordsScreenState extends State<WordsScreen> {
     final picked = await pickWordSort(context, current: _sort);
     if (picked == null || !mounted || picked == _sort) return;
     setState(() => _sort = picked);
-    if (_isLocal || picked == WordSort.api || _done) return;
-
-    while (!_done && _error == null && mounted) {
-      await _loadMore();
-    }
   }
 
   Future<void> _export() async {
@@ -250,7 +277,7 @@ class _WordsScreenState extends State<WordsScreen> {
         await _api.addWord(word, bookId: widget.book.id);
       }
       _toast('已添加：$word');
-      await _reload();
+      await _reload(force: true);
     } catch (e) {
       _toast('添加失败：$e');
     }
@@ -287,6 +314,8 @@ class _WordsScreenState extends State<WordsScreen> {
         setState(() => _items.removeWhere((e) => e.id == item.id));
       }
       _toast('已删除');
+      // 同步更新缓存，避免下次进入读到旧列表
+      if (!_isLocal) DataCache.instance.saveWords(widget.book.id, List.of(_items));
       return true;
     } catch (e) {
       _toast('删除失败：$e');
@@ -350,6 +379,7 @@ class _WordsScreenState extends State<WordsScreen> {
         }
       }
       _toast('已复制 ${items.length} 个单词到「${target.name}」');
+      if (!target.isLocal) DataCache.instance.invalidateWords(target.id);
       setState(() {
         _selecting = false;
         _selected.clear();
@@ -374,23 +404,25 @@ class _WordsScreenState extends State<WordsScreen> {
       if (_isLocal && target.isLocal) {
         LocalRepo.instance.moveWords(
             widget.book.id, target.id, items.map((e) => e.id).toSet());
-        await _reload();
+        await _reload(force: true);
       } else if (_isLocal && !target.isLocal) {
         for (final w in items) {
           await _api.addWord(w.word, bookId: target.id);
         }
         LocalRepo.instance
             .deleteWords(widget.book.id, items.map((e) => e.id).toSet());
-        await _reload();
+        DataCache.instance.invalidateWords(target.id);
+        await _reload(force: true);
       } else if (!_isLocal && target.isLocal) {
         final w = items.first;
         LocalRepo.instance.addWord(target.id, w.word, trans: w.trans, time: w.time);
         await _api.deleteWord(w.id);
-        await _reload();
+        await _reload(force: true);
       } else {
         final w = items.first;
         await _api.moveWord(w.id, target.id);
-        await _reload();
+        DataCache.instance.invalidateWords(target.id);
+        await _reload(force: true);
       }
       if (!mounted) return;
       _toast('已移动 ${items.length} 个单词到「${target.name}」');
@@ -453,6 +485,7 @@ class _WordsScreenState extends State<WordsScreen> {
         _selected.clear();
         _total = _isLocal ? _items.length : (_total - ids.length).clamp(0, 1 << 30);
       });
+      if (!_isLocal) DataCache.instance.saveWords(widget.book.id, List.of(_items));
       _toast('已删除 ${ids.length} 个单词');
     } catch (e) {
       navigator.pop();
@@ -654,6 +687,11 @@ class _WordsScreenState extends State<WordsScreen> {
       title: Text(widget.book.name),
       actions: [
         IconButton(
+          tooltip: '刷新',
+          onPressed: _loading ? null : () => _reload(force: true),
+          icon: const Icon(Icons.refresh),
+        ),
+        IconButton(
           tooltip: '排序',
           onPressed: _changeSort,
           icon: const Icon(Icons.sort),
@@ -726,7 +764,7 @@ class _WordsScreenState extends State<WordsScreen> {
               FilledButton.tonal(
                 onPressed: () {
                   setState(() => _error = null);
-                  _loadMore();
+                  _reload(force: true);
                 },
                 child: const Text('重试'),
               ),
@@ -782,7 +820,7 @@ class _WordsScreenState extends State<WordsScreen> {
                 ListView.separated(
                   controller: _scroll,
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(12, 0, 40, 96),
+                  padding: const EdgeInsets.fromLTRB(12, 0, 20, 96),
                   itemCount: entries.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 6),
                   itemBuilder: (ctx, i) {
