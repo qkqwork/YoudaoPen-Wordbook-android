@@ -1,7 +1,7 @@
 name: youdao_wordbook
 description: 有道词典笔单词本管理与导出
 publish_to: 'none'
-version: 0.6.2+13
+version: 0.7.0+14
 
 environment:
   sdk: '>=3.5.0 <4.0.0'

@@ -782,7 +782,7 @@ class _WordsScreenState extends State<WordsScreen> {
                 ListView.separated(
                   controller: _scroll,
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(12, 0, 22, 96),
+                  padding: const EdgeInsets.fromLTRB(12, 0, 40, 96),
                   itemCount: entries.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 6),
                   itemBuilder: (ctx, i) {

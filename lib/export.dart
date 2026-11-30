@@ -143,26 +143,28 @@ String _esc(String s) => s
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&apos;');
 
-String _run(String text, {bool bold = false, int size = 21}) {
+String _run(String text, {bool bold = false, int size = 21, String color = '', bool white = false}) {
   final props = StringBuffer()
     ..write('<w:rPr>')
     ..write('<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="宋体"/>')
     ..write(bold ? '<w:b/>' : '')
+    ..write(white ? '<w:color w:val="FFFFFF"/>' : (color.isEmpty ? '' : '<w:color w:val="$color"/>'))
     ..write('<w:sz w:val="$size"/><w:szCs w:val="$size"/>')
     ..write('</w:rPr>');
   return '<w:r>$props<w:t xml:space="preserve">${_esc(text)}</w:t></w:r>';
 }
 
-String _para(String inner, {String align = 'left', int spacing = 60}) {
-  return '<w:p><w:pPr><w:spacing w:after="$spacing"/>'
+String _para(String inner, {String align = 'left', int spacing = 60, String shading = ''}) {
+  final shd = shading.isEmpty ? '' : '<w:shd w:val="clear" w:color="auto" w:fill="$shading"/>';
+  return '<w:p><w:pPr><w:spacing w:after="$spacing"/>$shd'
       '<w:jc w:val="$align"/></w:pPr>$inner</w:p>';
 }
 
-String _cell(String text, {required int pct, bool bold = false, String fill = ''}) {
+String _cell(String text, {required int pct, bool bold = false, String fill = '', int size = 24}) {
   final shade = fill.isEmpty ? '' : '<w:shd w:val="clear" w:color="auto" w:fill="$fill"/>';
   return '<w:tc><w:tcPr><w:tcW w:w="$pct" w:type="pct"/>$shade'
       '<w:vAlign w:val="center"/></w:tcPr>'
-      '${_para(_run(text, bold: bold), spacing: 20)}</w:tc>';
+      '${_para(_run(text, bold: bold, size: size), spacing: 40)}</w:tc>';
 }
 
 String _docxTable(List<WordItem> items) {
@@ -175,22 +177,27 @@ String _docxTable(List<WordItem> items) {
         '<w:right w:val="single" w:sz="4" w:color="BFBFBF"/>'
         '<w:insideH w:val="single" w:sz="4" w:color="BFBFBF"/>'
         '<w:insideV w:val="single" w:sz="4" w:color="BFBFBF"/>'
-        '</w:tblBorders></w:tblPr>'
+        '</w:tblBorders>'
+        '<w:tblCellMar>'
+        '<w:top w:w="60" w:type="dxa"/><w:left w:w="120" w:type="dxa"/>'
+        '<w:bottom w:w="60" w:type="dxa"/><w:right w:w="120" w:type="dxa"/>'
+        '</w:tblCellMar>'
+        '</w:tblPr>'
         '<w:tblGrid><w:gridCol w:w="700"/><w:gridCol w:w="3200"/>'
         '<w:gridCol w:w="3000"/></w:tblGrid>')
-    ..write('<w:tr>'
-        '${_cell('#', pct: 500, bold: true, fill: '1F4E79')}'
-        '${_cell('单词', pct: 2300, bold: true, fill: '1F4E79')}'
-        '${_cell('释义', pct: 2200, bold: true, fill: '1F4E79')}'
+    ..write('<w:tr><w:trPr><w:tblHeader/></w:trPr>'
+        '${_cell('#', pct: 500, bold: true, fill: '1F4E79', size: 22)}'
+        '${_cell('单词', pct: 2300, bold: true, fill: '1F4E79', size: 22)}'
+        '${_cell('释义', pct: 2200, bold: true, fill: '1F4E79', size: 22)}'
         '</w:tr>');
 
   for (var i = 0; i < items.length; i++) {
     final w = items[i];
     final fill = i.isEven ? 'F2F6FB' : 'FFFFFF';
     b.write('<w:tr>'
-        '${_cell('${i + 1}', pct: 500, fill: fill)}'
-        '${_cell(w.word, pct: 2300, fill: fill)}'
-        '${_cell(w.trans, pct: 2200, fill: fill)}'
+        '${_cell('${i + 1}', pct: 500, fill: fill, size: 22)}'
+        '${_cell(w.word, pct: 2300, bold: true, fill: fill, size: 25)}'
+        '${_cell(w.trans, pct: 2200, fill: fill, size: 23)}'
         '</w:tr>');
   }
   b.write('</w:tbl>');
@@ -209,13 +216,16 @@ String _docxXml(List<ExportSection> sections, String title, String subtitle) {
         'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">')
     ..write('<w:body>');
 
-  b.write(_para(_run(title, bold: true, size: 36), spacing: 120));
-  b.write(_para(_run(meta, size: 18), spacing: 200));
+  b.write(_para(_run(title, bold: true, size: 44, white: true), spacing: 120,
+      shading: '1F4E79'));
+  b.write(_para(_run(meta, size: 20, white: true), spacing: 260,
+      shading: '1F4E79'));
 
   for (final s in sections) {
-    b.write(_para(_run(s.title, bold: true, size: 24), spacing: 60));
+    b.write(_para(_run(s.title, bold: true, size: 28, color: '1F4E79'),
+        spacing: 80, shading: 'EAF1FA'));
     b.write(_docxTable(s.items));
-    b.write(_para('', spacing: 120));
+    b.write(_para('', spacing: 160));
   }
 
   b.write('<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
@@ -272,15 +282,21 @@ Future<pw.Font> _loadCjkFont() async {
   return _cjkFont!;
 }
 
-pw.Widget _pdfCell(String text, {bool header = false}) {
+pw.Widget _pdfCell(
+  String text, {
+  bool header = false,
+  bool bold = false,
+  pw.TextAlign align = pw.TextAlign.left,
+}) {
   return pw.Padding(
-    padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+    padding: pw.EdgeInsets.symmetric(horizontal: 6, vertical: header ? 7 : 8),
     child: pw.Text(
       text,
+      textAlign: align,
       style: pw.TextStyle(
-        fontSize: 9,
+        fontSize: header ? 12 : 11,
         color: header ? PdfColors.white : PdfColors.black,
-        fontWeight: header ? pw.FontWeight.bold : pw.FontWeight.normal,
+        fontWeight: header || bold ? pw.FontWeight.bold : pw.FontWeight.normal,
       ),
     ),
   );
@@ -289,10 +305,10 @@ pw.Widget _pdfCell(String text, {bool header = false}) {
 /// 一整张表：表头用 repeat:true，跨页时自动重复表头，不会错行
 pw.Widget _pdfTable(List<WordItem> items) {
   return pw.Table(
-    border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
+    border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
     columnWidths: {
-      0: const pw.FixedColumnWidth(26),
-      1: const pw.FixedColumnWidth(118),
+      0: const pw.FixedColumnWidth(30),
+      1: const pw.FixedColumnWidth(130),
       2: const pw.FlexColumnWidth(),
     },
     children: [
@@ -300,7 +316,7 @@ pw.Widget _pdfTable(List<WordItem> items) {
         repeat: true,
         decoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF1F4E79)),
         children: [
-          _pdfCell('#', header: true),
+          _pdfCell('#', header: true, align: pw.TextAlign.center),
           _pdfCell('单词', header: true),
           _pdfCell('释义', header: true),
         ],
@@ -311,8 +327,8 @@ pw.Widget _pdfTable(List<WordItem> items) {
               ? const pw.BoxDecoration(color: PdfColor.fromInt(0xFFF2F6FB))
               : null,
           children: [
-            _pdfCell('${i + 1}'),
-            _pdfCell(items[i].word),
+            _pdfCell('${i + 1}', align: pw.TextAlign.center),
+            _pdfCell(items[i].word, bold: true),
             _pdfCell(items[i].trans),
           ],
         ),
@@ -338,34 +354,86 @@ Future<Uint8List> buildPdf({
 
   final doc = pw.Document(theme: pw.ThemeData.withFont(base: font, bold: font));
 
-  final widgets = <pw.Widget>[
-    pw.Text(title, style: pw.TextStyle(fontSize: 19, fontWeight: pw.FontWeight.bold)),
-    pw.SizedBox(height: 2),
-    pw.Text(meta, style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey700)),
-    pw.SizedBox(height: 10),
-  ];
+  // 页眉式标题块：主题色竖条 + 大标题 + 元信息
+  final headerBlock = pw.Container(
+    margin: const pw.EdgeInsets.only(bottom: 14),
+    padding: const pw.EdgeInsets.fromLTRB(14, 12, 14, 12),
+    decoration: pw.BoxDecoration(
+      color: PdfColor.fromInt(0xFF1F4E79),
+      borderRadius: pw.BorderRadius.circular(8),
+    ),
+    child: pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        pw.Text(title,
+            style: pw.TextStyle(
+                fontSize: 22,
+                fontWeight: pw.FontWeight.bold,
+                color: PdfColors.white)),
+        pw.SizedBox(height: 4),
+        pw.Text(meta,
+            style: const pw.TextStyle(fontSize: 9.5, color: PdfColors.grey300)),
+      ],
+    ),
+  );
+
+  final widgets = <pw.Widget>[headerBlock];
 
   for (var i = 0; i < sections.length; i++) {
     final s = sections[i];
     widgets
-      ..add(pw.Text(s.title,
-          style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)))
-      ..add(pw.SizedBox(height: 4))
+      ..add(pw.Container(
+        margin: const pw.EdgeInsets.only(bottom: 6),
+        child: pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.center,
+          children: [
+            pw.Container(
+              width: 4,
+              height: 18,
+              decoration: const pw.BoxDecoration(
+                color: PdfColor.fromInt(0xFF1F4E79),
+                borderRadius: pw.BorderRadius.horizontal(
+                  left: pw.Radius.circular(2),
+                  right: pw.Radius.circular(2),
+                ),
+              ),
+            ),
+            pw.SizedBox(width: 8),
+            pw.Expanded(
+              child: pw.Container(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFFEAF1FA)),
+                child: pw.Text(s.title,
+                    style: pw.TextStyle(
+                        fontSize: 13,
+                        fontWeight: pw.FontWeight.bold,
+                        color: PdfColor.fromInt(0xFF1F4E79))),
+              ),
+            ),
+          ],
+        ),
+      ))
       ..add(_pdfTable(s.items))
-      ..add(pw.SizedBox(height: 14));
+      ..add(pw.SizedBox(height: 18));
     onProgress?.call(0.10 + 0.6 * ((i + 1) / sections.length));
   }
 
   doc.addPage(
     pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.fromLTRB(28, 28, 28, 26),
+      margin: const pw.EdgeInsets.fromLTRB(28, 26, 28, 30),
       build: (_) => widgets,
-      footer: (ctx) => pw.Align(
-        alignment: pw.Alignment.centerRight,
+      footer: (ctx) => pw.Container(
+        alignment: pw.Alignment.center,
+        padding: const pw.EdgeInsets.only(top: 6),
+        decoration: const pw.BoxDecoration(
+          border: pw.Border(
+            top: pw.BorderSide(color: PdfColors.grey400, width: 0.5),
+          ),
+        ),
         child: pw.Text(
           '${ctx.pageNumber} / ${ctx.pagesCount}',
-          style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600),
+          style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600),
         ),
       ),
     ),

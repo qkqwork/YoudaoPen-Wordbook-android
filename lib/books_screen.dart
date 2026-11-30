@@ -361,7 +361,7 @@ class _BooksScreenState extends State<BooksScreen> {
         children: [
           ListView(
             controller: _scroll,
-            padding: const EdgeInsets.fromLTRB(12, 0, 22, 96),
+            padding: const EdgeInsets.fromLTRB(12, 0, 40, 96),
             children: children,
           ),
           Positioned(
