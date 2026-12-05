@@ -446,6 +446,45 @@ Future<Uint8List> buildPdf({
 }
 
 // ---------------------------------------------------------------------------
+// Markdown（便于贴给 AI 做个性化分析）
+// ---------------------------------------------------------------------------
+
+String buildMarkdown({
+  required List<WordItem> items,
+  required String title,
+  WordSort sort = WordSort.api,
+}) {
+  final sorted = sortWords(items, sort);
+  final sections = buildSections(sorted, sort);
+  final now = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
+
+  final b = StringBuffer()
+    ..writeln('# $title')
+    ..writeln()
+    ..writeln('> 共 ${sorted.length} 个单词 ｜ 导出于 $now ｜ 排序：${wordSortLabel(sort)}')
+    ..writeln()
+    ..writeln('> 说明：本文件由「词典笔单词本」导出，供 AI 做个性化学习分析。')
+    ..writeln();
+
+  for (final s in sections) {
+    b
+      ..writeln('## ${s.title}（${s.items.length}）')
+      ..writeln()
+      ..writeln('| # | 单词 | 释义 |')
+      ..writeln('| --- | --- | --- |');
+    for (var i = 0; i < s.items.length; i++) {
+      final w = s.items[i];
+      final trans = w.trans.replaceAll('\n', '<br>').replaceAll('|', '\\|');
+      final word = w.word.replaceAll('|', '\\|');
+      b.writeln('| ${i + 1} | $word | $trans |');
+    }
+    b.writeln();
+  }
+
+  return b.toString();
+}
+
+// ---------------------------------------------------------------------------
 // 落盘 + 分享
 // ---------------------------------------------------------------------------
 

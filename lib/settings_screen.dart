@@ -4,10 +4,45 @@ import 'package:flutter/services.dart';
 import 'about_screen.dart';
 import 'core.dart';
 import 'login_screen.dart';
+import 'notifications.dart';
 import 'settings.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  Future<void> _pickReminderTime() async {
+    final r = ReminderService.instance;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: r.hour, minute: r.minute),
+    );
+    if (picked == null) return;
+    await r.setTime(picked.hour, picked.minute);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _toggleReminder(bool value) async {
+    final r = ReminderService.instance;
+    await r.setEnabled(value);
+    if (!mounted) return;
+    setState(() {});
+    if (value) {
+      final ok = await r.canSchedule();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ok
+              ? '已开启，每天 ${r.timeLabel} 提醒你复习'
+              : '通知权限未开启，请到系统设置里允许通知'),
+        ),
+      );
+    }
+  }
 
   Future<void> _showDebug(BuildContext context) async {
     final api = YoudaoApi();
@@ -66,6 +101,42 @@ class SettingsScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
+          _SectionTitle('复习提醒'),
+          Card(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  secondary: const Icon(Icons.notifications_active_outlined),
+                  title: const Text('每日背单词提醒'),
+                  subtitle: Text(
+                    ReminderService.instance.enabled
+                        ? '每天 ${ReminderService.instance.timeLabel} 通知你复习生词本'
+                        : '开启后每天固定时间提醒你背单词',
+                  ),
+                  value: ReminderService.instance.enabled,
+                  onChanged: _toggleReminder,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  enabled: ReminderService.instance.enabled,
+                  leading: const Icon(Icons.schedule),
+                  title: const Text('提醒时间'),
+                  trailing: Text(
+                    ReminderService.instance.timeLabel,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: ReminderService.instance.enabled
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.outline,
+                    ),
+                  ),
+                  onTap: ReminderService.instance.enabled ? _pickReminderTime : null,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
           _SectionTitle('外观'),
           Card(
             child: Column(

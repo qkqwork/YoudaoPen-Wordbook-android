@@ -22,6 +22,7 @@ class Book {
     this.count = 0,
     this.isDefault = false,
     this.isLocal = false,
+    this.isBuiltin = false,
   });
 
   final String id;
@@ -32,6 +33,9 @@ class Book {
   /// 本地单词本（存在手机上，不参与云端同步）
   final bool isLocal;
 
+  /// 内置的生词本 / 已背本（不可删除、不可重命名）
+  final bool isBuiltin;
+
   factory Book.fromJson(Map<String, dynamic> j) {
     return Book(
       id: '${j['bookId'] ?? j['id'] ?? ''}',
@@ -39,6 +43,7 @@ class Book {
       count: int.tryParse('${j['wordCount'] ?? j['count'] ?? 0}') ?? 0,
       isDefault: j['isDefault'] == true,
       isLocal: j['isLocal'] == true,
+      isBuiltin: j['isBuiltin'] == true,
     );
   }
 }

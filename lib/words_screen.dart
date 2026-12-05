@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'builtin_books.dart';
 import 'cache.dart';
 import 'core.dart';
 import 'drag_scrollbar.dart';
 import 'export_ui.dart';
 import 'local_repo.dart';
 import 'settings_screen.dart';
+import 'word_detail.dart';
 
 /// 列表里的分割线占位（非单词 / 常规单词之间）
 class _DividerEntry {
@@ -493,6 +495,65 @@ class _WordsScreenState extends State<WordsScreen> {
     }
   }
 
+  /// 点击单词：显示详情（释义 + 加入日期表）
+  void _showDetail(WordItem item) {
+    final entry = BuiltinStore.instance.byWord(item.word);
+    if (entry != null) {
+      showWordDetail(context, entry);
+      return;
+    }
+    // 没有本地记录的词：展示一个只有释义的简单详情
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(item.word,
+                    style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
+                if (item.phonetic.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text('/${item.phonetic}/',
+                        style: TextStyle(fontSize: 14, color: theme.colorScheme.outline)),
+                  ),
+                const SizedBox(height: 14),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    item.trans.isEmpty ? '（暂无释义）' : item.trans,
+                    style: const TextStyle(fontSize: 15, height: 1.6),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  item.time.isEmpty ? '' : '添加时间：${item.time}',
+                  style: TextStyle(fontSize: 12, color: theme.colorScheme.outline),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '该词暂无本地学习记录（只有在「生词本」中的词才会记录加入次数）',
+                  style: TextStyle(fontSize: 11, color: theme.colorScheme.outline),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _showActions(WordItem item) {
     showModalBottomSheet<void>(
       context: context,
@@ -521,6 +582,15 @@ class _WordsScreenState extends State<WordsScreen> {
               ),
             ),
             const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.checklist),
+              title: const Text('多选'),
+              subtitle: const Text('批量复制 / 移动 / 删除'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _enterSelection(item);
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.copy_outlined),
               title: const Text('复制单词'),
@@ -854,8 +924,8 @@ class _WordsScreenState extends State<WordsScreen> {
       color: selected ? theme.colorScheme.primaryContainer : null,
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: _selecting ? () => _toggleSelect(w) : () => _showActions(w),
-        onLongPress: _selecting ? null : () => _enterSelection(w),
+        onTap: _selecting ? () => _toggleSelect(w) : () => _showDetail(w),
+        onLongPress: _selecting ? null : () => _showActions(w),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
           child: Row(

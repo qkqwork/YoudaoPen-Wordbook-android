@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'builtin_books.dart';
+import 'builtin_screen.dart';
 import 'cache.dart';
 import 'core.dart';
 import 'drag_scrollbar.dart';
@@ -25,6 +27,13 @@ class _BooksScreenState extends State<BooksScreen> {
   bool _loading = true;
   String? _error;
   String _query = '';
+
+  /// 离线/本地模式：云端拉取失败，改用缓存
+  bool _offline = false;
+  bool _offlineDialogShown = false;
+
+  /// 最近一次拉到的云端全量单词，供搜索和内置本同步复用
+  List<WordItem>? _lastCloudWords;
 
   /// 全量单词缓存，用于「搜索单词」
   List<_IndexedWord> _wordIndex = [];
@@ -82,12 +91,18 @@ class _BooksScreenState extends State<BooksScreen> {
     try {
       cloud = await _api.books();
       await cache.saveBooks(cloud);
+      _offline = false;
     } catch (e) {
       error = e is ApiException ? e.message : '$e';
+      // 刷新失败 → 退回缓存，切本地模式
+      if (cache.hasBooks) {
+        cloud = List.of(cache.books);
+        _offline = true;
+      }
     }
     if (!mounted) return;
     setState(() {
-      _cloudBooks = cloud.isEmpty && error != null ? cache.books : cloud;
+      _cloudBooks = cloud;
       _localBooks = List.of(LocalRepo.instance.books);
       _error = error;
       _loading = false;
@@ -96,6 +111,63 @@ class _BooksScreenState extends State<BooksScreen> {
         _wordIndex = [];
       }
     });
+
+    if (_offline && !_offlineDialogShown) {
+      _offlineDialogShown = true;
+      _showOfflineDialog(error ?? '网络请求失败');
+    }
+
+    // 云端可用时，把新词同步进内置生词本
+    if (!_offline) {
+      _syncBuiltin();
+    }
+  }
+
+  Future<void> _syncBuiltin() async {
+    try {
+      final words = _lastCloudWords ?? await _api.allWords();
+      _lastCloudWords = words;
+      final added = BuiltinStore.instance.syncCloud(words);
+      if (added.isEmpty || !mounted) return;
+      setState(() {});
+    } catch (_) {
+      // 同步失败不影响主流程
+    }
+  }
+
+  void _showOfflineDialog(String reason) {
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.cloud_off, color: Colors.orange),
+            SizedBox(width: 8),
+            Text('已切换到本地模式'),
+          ],
+        ),
+        content: Text(
+          '刷新云端数据失败：$reason\n\n'
+          '已改用本地缓存的内容，单词本、生词本、已背本和导出仍然可用。\n'
+          '网络恢复后点右上角「刷新」即可重新同步。',
+          style: const TextStyle(fontSize: 13, height: 1.6),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _load(force: true);
+            },
+            child: const Text('重试'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('继续使用本地'),
+          ),
+        ],
+      ),
+    );
   }
 
   String _bookName(String id) {
@@ -113,7 +185,8 @@ class _BooksScreenState extends State<BooksScreen> {
     setState(() => _indexLoading = true);
     final index = <_IndexedWord>[];
     try {
-      final cloud = await _api.allWords();
+      final cloud = _lastCloudWords ?? await _api.allWords();
+      _lastCloudWords = cloud;
       for (final w in cloud) {
         index.add(_IndexedWord(w, w.bookId.isEmpty ? 'DICT_PEN' : w.bookId));
       }
@@ -243,9 +316,15 @@ class _BooksScreenState extends State<BooksScreen> {
   }
 
   Future<void> _openBook(Book b) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => WordsScreen(book: b)),
-    );
+    if (BuiltinStore.isBuiltinId(b.id)) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => BuiltinScreen(bookId: b.id)),
+      );
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => WordsScreen(book: b)),
+      );
+    }
     if (mounted) _load(silent: true);
   }
 
@@ -307,6 +386,7 @@ class _BooksScreenState extends State<BooksScreen> {
 
     return Column(
       children: [
+        if (_offline) _offlineBanner(),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
           child: TextField(
@@ -343,6 +423,34 @@ class _BooksScreenState extends State<BooksScreen> {
     );
   }
 
+  Widget _offlineBanner() {
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFFFF4E0),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Row(
+        children: [
+          const Icon(Icons.cloud_off, size: 15, color: Color(0xFF9A6A00)),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              '本地模式：显示的是缓存数据，云端同步已暂停',
+              style: TextStyle(fontSize: 12, color: Color(0xFF9A6A00)),
+            ),
+          ),
+          TextButton(
+            onPressed: () => _load(force: true),
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            child: const Text('重试', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildList(List<Book> books, String q) {
     final children = <Widget>[];
 
@@ -355,6 +463,13 @@ class _BooksScreenState extends State<BooksScreen> {
           trailing: TextButton(onPressed: _load, child: const Text('重试')),
         ),
       ));
+    }
+
+    // 内置生词本 / 已背本置顶
+    if (q.isEmpty) {
+      children.add(_sectionTitle('内置'));
+      children.add(_builtinTile(BuiltinStore.newBookId));
+      children.add(_builtinTile(BuiltinStore.doneBookId));
     }
 
     final cloud = books.where((b) => !b.isLocal).toList();
@@ -512,6 +627,62 @@ class _BooksScreenState extends State<BooksScreen> {
           fontSize: 12,
           fontWeight: FontWeight.w600,
           color: Theme.of(context).colorScheme.primary,
+        ),
+      ),
+    );
+  }
+
+  /// 内置生词本 / 已背本卡片
+  Widget _builtinTile(String id) {
+    final theme = Theme.of(context);
+    final store = BuiltinStore.instance;
+    final isDone = id == BuiltinStore.doneBookId;
+    final count = isDone ? store.doneCount : store.newCount;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Card(
+        margin: EdgeInsets.zero,
+        color: isDone
+            ? Color.alphaBlend(
+                theme.colorScheme.tertiary.withValues(alpha: 0.06),
+                theme.cardTheme.color ?? theme.colorScheme.surface,
+              )
+            : Color.alphaBlend(
+                theme.colorScheme.primary.withValues(alpha: 0.06),
+                theme.cardTheme.color ?? theme.colorScheme.surface,
+              ),
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          leading: CircleAvatar(
+            backgroundColor:
+                isDone ? theme.colorScheme.tertiaryContainer : theme.colorScheme.primaryContainer,
+            child: Icon(
+              isDone ? Icons.check_circle_outline : Icons.auto_stories_outlined,
+              color: isDone
+                  ? theme.colorScheme.onTertiaryContainer
+                  : theme.colorScheme.onPrimaryContainer,
+            ),
+          ),
+          title: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  isDone ? BuiltinStore.doneBookName : BuiltinStore.newBookName,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(width: 6),
+              _Badge(text: '内置', color: theme.colorScheme.secondary),
+            ],
+          ),
+          subtitle: Text(
+            isDone ? '$count 个已背 · 按日期分组' : '$count 个待背 · 右滑标为已背',
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+          trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+          onTap: () => _openBook(BuiltinStore.bookOf(id)),
         ),
       ),
     );

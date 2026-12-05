@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -5,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'core.dart';
 import 'export.dart';
 
-enum ExportFormat { pdf, docx }
+enum ExportFormat { pdf, docx, markdown }
 
 /// 让用户选排序方式；返回 null 表示取消。
 Future<WordSort?> pickWordSort(
@@ -91,6 +92,12 @@ Future<void> exportWords(
             subtitle: const Text('可以继续编辑，Excel/Word 都能打开'),
             onTap: () => Navigator.pop(ctx, ExportFormat.docx),
           ),
+          ListTile(
+            leading: const Icon(Icons.code, color: Colors.teal),
+            title: const Text('Markdown (.md)'),
+            subtitle: const Text('纯文本表格，方便贴给 AI 做个性化分析'),
+            onTap: () => Navigator.pop(ctx, ExportFormat.markdown),
+          ),
           const SizedBox(height: 8),
         ],
       ),
@@ -146,6 +153,12 @@ Future<void> exportWords(
         onProgress: (v) => progress.value = v,
       );
       ext = 'pdf';
+    } else if (format == ExportFormat.markdown) {
+      progress.value = 0.4;
+      final text = buildMarkdown(items: items, title: title, sort: order);
+      bytes = Uint8List.fromList(utf8.encode(text));
+      progress.value = 1;
+      ext = 'md';
     } else {
       progress.value = 0.3;
       bytes = buildDocx(items: items, title: title, sort: order);
