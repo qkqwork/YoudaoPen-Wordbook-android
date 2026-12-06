@@ -45,8 +45,8 @@ class _WordsScreenState extends State<WordsScreen> {
   bool _selecting = false;
   final Set<String> _selected = {};
 
-  /// 范围选择的起点（当前排序下的列表下标）
-  int? _rangeAnchor;
+  /// 选中顺序记录：最后两个就是「刚选中的」和「上一次选中的」
+  final List<String> _selectionOrder = [];
 
   bool get _isLocal => widget.book.isLocal;
 
@@ -188,11 +188,7 @@ class _WordsScreenState extends State<WordsScreen> {
   Future<void> _changeSort() async {
     final picked = await pickWordSort(context, current: _sort);
     if (picked == null || !mounted || picked == _sort) return;
-    setState(() {
-      _sort = picked;
-      // 排序变了，列表下标也变了，清掉范围起点
-      _rangeAnchor = null;
-    });
+    setState(() => _sort = picked);
   }
 
   Future<void> _export() async {
@@ -646,39 +642,52 @@ class _WordsScreenState extends State<WordsScreen> {
     setState(() {
       _selecting = true;
       _selected.add(item.id);
-      _rangeAnchor = _filtered.indexWhere((x) => x.id == item.id);
+      _selectionOrder
+        ..clear()
+        ..add(item.id);
     });
   }
 
-  /// 已选中起点后再点另一项 → 选中区间内全部
+  /// 普通勾选/取消。不再自动把区间拉进来——范围由「范围选择」按钮触发。
   void _toggleSelect(WordItem item) {
-    final list = _filtered;
-    final idx = list.indexWhere((x) => x.id == item.id);
-
     setState(() {
       if (_selected.contains(item.id)) {
         _selected.remove(item.id);
-        if (_rangeAnchor == idx) _rangeAnchor = null;
-      } else if (_rangeAnchor != null &&
-          idx >= 0 &&
-          _rangeAnchor! >= 0 &&
-          _rangeAnchor! < list.length) {
-        final a = _rangeAnchor! < idx ? _rangeAnchor! : idx;
-        final b = _rangeAnchor! < idx ? idx : _rangeAnchor!;
-        for (var i = a; i <= b; i++) {
-          _selected.add(list[i].id);
-        }
-        _toast('已选中第 ${a + 1}–${b + 1} 项，共 ${b - a + 1} 个');
-        _rangeAnchor = null;
+        _selectionOrder.remove(item.id);
       } else {
         _selected.add(item.id);
-        _rangeAnchor = idx;
+        _selectionOrder.add(item.id);
       }
-      if (_selected.isEmpty) {
-        _selecting = false;
-        _rangeAnchor = null;
+      if (_selected.isEmpty) _selecting = false;
+    });
+  }
+
+  /// 范围选择：取「刚选中的」和「上一次选中的」两项，把它们之间的全部条目加进来。
+  void _selectRange() {
+    if (_selectionOrder.length < 2) {
+      _toast('范围选择需要先选中至少两个单词');
+      return;
+    }
+    final last = _selectionOrder[_selectionOrder.length - 1];
+    final prev = _selectionOrder[_selectionOrder.length - 2];
+
+    final list = _filtered;
+    final i1 = list.indexWhere((e) => e.id == prev);
+    final i2 = list.indexWhere((e) => e.id == last);
+    if (i1 < 0 || i2 < 0) {
+      _toast('找不到选中的单词，请重新选择');
+      return;
+    }
+
+    final a = i1 < i2 ? i1 : i2;
+    final b = i1 < i2 ? i2 : i1;
+
+    setState(() {
+      for (var i = a; i <= b; i++) {
+        _selected.add(list[i].id);
       }
     });
+    _toast('已选中第 ${a + 1}–${b + 1} 项，共 ${b - a + 1} 个');
   }
 
   void _selectAll() {
@@ -686,13 +695,13 @@ class _WordsScreenState extends State<WordsScreen> {
     setState(() {
       if (_selected.length == list.length) {
         _selected.clear();
+        _selectionOrder.clear();
         _selecting = false;
-        _rangeAnchor = null;
       } else {
         _selected
           ..clear()
           ..addAll(list.map((e) => e.id));
-        _rangeAnchor = null;
+        _selectionOrder.clear();
       }
     });
   }
@@ -704,7 +713,7 @@ class _WordsScreenState extends State<WordsScreen> {
     setState(() {
       _selecting = false;
       _selected.clear();
-      _rangeAnchor = null;
+      _selectionOrder.clear();
     });
   }
 
@@ -749,6 +758,8 @@ class _WordsScreenState extends State<WordsScreen> {
         children: [
           _circleAction(Icons.select_all, '全选', _selectAll),
           const SizedBox(height: 12),
+          _circleAction(Icons.drag_handle, '范围选择', _selectRange),
+          const SizedBox(height: 12),
           _circleAction(Icons.file_copy_outlined, '复制到',
               () => _copyWords(_selectedItems)),
           const SizedBox(height: 12),
@@ -779,18 +790,7 @@ class _WordsScreenState extends State<WordsScreen> {
   AppBar _selectionBar() {
     return AppBar(
       automaticallyImplyLeading: false,
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('已选 ${_selected.length}'),
-          if (_rangeAnchor != null)
-            const Text(
-              '再点一项可选中区间',
-              style: TextStyle(fontSize: 11, color: Colors.grey),
-            ),
-        ],
-      ),
+      title: Text('已选 ${_selected.length}'),
     );
   }
 

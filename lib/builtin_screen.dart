@@ -32,8 +32,8 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
   /// 排序：默认（最近在前）、字母、时间新旧
   WordSort _sort = WordSort.api;
 
-  /// 范围选择的起点（选中第一个后记录它在当前列表里的下标）
-  int? _rangeAnchor;
+  /// 选中顺序记录：最后两个就是「刚选中的」和「上一次选中的」
+  final List<String> _selectionOrder = [];
 
   bool get _isDoneBook => widget.bookId == BuiltinStore.doneBookId;
   String get _title => _isDoneBook ? '已背本' : '生词本';
@@ -150,10 +150,7 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
       ),
     );
     if (picked == null || !mounted || picked == _sort) return;
-    setState(() {
-      _sort = picked;
-      _rangeAnchor = null;
-    });
+    setState(() => _sort = picked);
   }
 
   /// 转成可导出的 WordItem 列表
@@ -213,48 +210,59 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
     setState(() {
       _selecting = true;
       _selected.add(e.key);
-      _rangeAnchor = _visible.indexWhere((x) => x.key == e.key);
+      _selectionOrder
+        ..clear()
+        ..add(e.key);
     });
   }
 
-  /// 点击时：已选中且存在范围起点 → 选中两者之间全部（范围选择）
+  /// 普通勾选/取消；范围由「范围选择」按钮触发
   void _toggle(WordEntry e) {
-    final list = _visible;
-    final idx = list.indexWhere((x) => x.key == e.key);
-
     setState(() {
       if (_selected.contains(e.key)) {
-        // 点已选中的词 → 取消；若它正是起点，清掉起点
         _selected.remove(e.key);
-        if (_rangeAnchor == idx) _rangeAnchor = null;
-      } else if (_rangeAnchor != null &&
-          idx >= 0 &&
-          _rangeAnchor! >= 0 &&
-          _rangeAnchor! < list.length) {
-        // 已有起点 → 选中区间内全部
-        final a = _rangeAnchor! < idx ? _rangeAnchor! : idx;
-        final b = _rangeAnchor! < idx ? idx : _rangeAnchor!;
-        for (var i = a; i <= b; i++) {
-          _selected.add(list[i].key);
-        }
-        _toast('已选中第 ${a + 1}–${b + 1} 项，共 ${b - a + 1} 个');
-        _rangeAnchor = null;
+        _selectionOrder.remove(e.key);
       } else {
         _selected.add(e.key);
-        _rangeAnchor = idx;
+        _selectionOrder.add(e.key);
       }
-      if (_selected.isEmpty) {
-        _selecting = false;
-        _rangeAnchor = null;
+      if (_selected.isEmpty) _selecting = false;
+    });
+  }
+
+  /// 范围选择：取「刚选中的」和「上一次选中的」，把两者之间的全部条目加进来
+  void _selectRange() {
+    if (_selectionOrder.length < 2) {
+      _toast('范围选择需要先选中至少两个单词');
+      return;
+    }
+    final last = _selectionOrder[_selectionOrder.length - 1];
+    final prev = _selectionOrder[_selectionOrder.length - 2];
+
+    final list = _visible;
+    final i1 = list.indexWhere((e) => e.key == prev);
+    final i2 = list.indexWhere((e) => e.key == last);
+    if (i1 < 0 || i2 < 0) {
+      _toast('找不到选中的单词，请重新选择');
+      return;
+    }
+
+    final a = i1 < i2 ? i1 : i2;
+    final b = i1 < i2 ? i2 : i1;
+
+    setState(() {
+      for (var i = a; i <= b; i++) {
+        _selected.add(list[i].key);
       }
     });
+    _toast('已选中第 ${a + 1}–${b + 1} 项，共 ${b - a + 1} 个');
   }
 
   void _exitSelection() {
     setState(() {
       _selecting = false;
       _selected.clear();
-      _rangeAnchor = null;
+      _selectionOrder.clear();
     });
   }
 
@@ -264,12 +272,12 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
       if (_selected.length == list.length) {
         _selected.clear();
         _selecting = false;
-        _rangeAnchor = null;
+        _selectionOrder.clear();
       } else {
         _selected
           ..clear()
           ..addAll(list.map((e) => e.key));
-        _rangeAnchor = null;
+        _selectionOrder.clear();
       }
     });
   }
@@ -331,18 +339,7 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
 
   AppBar _selectionBar() => AppBar(
         automaticallyImplyLeading: false,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('已选 ${_selected.length}'),
-            if (_rangeAnchor != null)
-              const Text(
-                '再点一项可选中区间',
-                style: TextStyle(fontSize: 11, color: Colors.grey),
-              ),
-          ],
-        ),
+        title: Text('已选 ${_selected.length}'),
       );
 
   AppBar _normalBar() {
@@ -379,10 +376,7 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
           child: TextField(
             controller: _search,
-            onChanged: (v) => setState(() {
-              _query = v;
-              _rangeAnchor = null;
-            }),
+            onChanged: (v) => setState(() => _query = v),
             decoration: InputDecoration(
               isDense: true,
               hintText: '搜索单词或释义',
@@ -433,6 +427,8 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           circle(Icons.select_all, '全选', _selectAll),
+          const SizedBox(height: 12),
+          circle(Icons.drag_handle, '范围选择', _selectRange),
           const SizedBox(height: 12),
           circle(_isDoneBook ? Icons.undo : Icons.check_circle_outline,
               _isDoneBook ? '移回生词本' : '移入已背本', _batchMove),
