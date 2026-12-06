@@ -2,7 +2,27 @@ import 'package:flutter/material.dart';
 
 import 'builtin_books.dart';
 
-/// 单词详情弹窗：释义 + 加入日期标签（每个日期一个 chip）+ 次数说明。
+/// 事件类型的视觉样式
+class _EventStyle {
+  const _EventStyle(this.label, this.icon, this.color);
+
+  final String label;
+  final IconData icon;
+  final Color color;
+}
+
+_EventStyle _styleOf(WordEventType type, ColorScheme scheme) {
+  switch (type) {
+    case WordEventType.pen:
+      return _EventStyle('单词笔添加', Icons.edit_note, scheme.primary);
+    case WordEventType.done:
+      return _EventStyle('标记已背', Icons.check_circle, scheme.tertiary);
+    case WordEventType.restore:
+      return _EventStyle('重新标为未读', Icons.undo, scheme.error);
+  }
+}
+
+/// 单词详情弹窗：释义 + 事件时间标签（按类型着色）+ 统计说明。
 Future<void> showWordDetail(
   BuildContext context,
   WordEntry entry, {
@@ -14,12 +34,12 @@ Future<void> showWordDetail(
     isScrollControlled: true,
     builder: (ctx) {
       final theme = Theme.of(ctx);
-      final dates = entry.addedDates.reversed.toList();
+      final events = entry.timeline;
 
       return SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(ctx).size.height * 0.8,
+            maxHeight: MediaQuery.of(ctx).size.height * 0.85,
           ),
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
@@ -38,7 +58,7 @@ Future<void> showWordDetail(
                         ),
                       ),
                     ),
-                    _CountBadge(count: entry.addCount, entry: entry),
+                    _CountBadge(entry: entry),
                   ],
                 ),
                 if (entry.phonetic.isNotEmpty)
@@ -65,13 +85,36 @@ Future<void> showWordDetail(
                     style: const TextStyle(fontSize: 15, height: 1.6),
                   ),
                 ),
+                const SizedBox(height: 18),
+                // 统计摘要
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _StatChip(
+                      label: '单词笔添加',
+                      count: entry.addCount,
+                      color: _styleOf(WordEventType.pen, theme.colorScheme).color,
+                    ),
+                    _StatChip(
+                      label: '标记已背',
+                      count: entry.doneCount,
+                      color: _styleOf(WordEventType.done, theme.colorScheme).color,
+                    ),
+                    _StatChip(
+                      label: '重新标为未读',
+                      count: entry.restoreCount,
+                      color: _styleOf(WordEventType.restore, theme.colorScheme).color,
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 20),
                 Row(
                   children: [
                     Icon(Icons.history, size: 16, color: theme.colorScheme.primary),
                     const SizedBox(width: 6),
                     Text(
-                      '加入日期（共 ${entry.addCount} 次）',
+                      '时间记录（共 ${events.length} 条）',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -81,19 +124,14 @@ Future<void> showWordDetail(
                   ],
                 ),
                 const SizedBox(height: 10),
-                if (dates.isEmpty)
+                if (events.isEmpty)
                   Text('无记录', style: TextStyle(color: theme.colorScheme.outline))
                 else
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      for (var i = dates.length - 1; i >= 0; i--)
-                        _DateChip(
-                          date: dates[i],
-                          index: i + 1,
-                          isFirst: i == dates.length - 1,
-                        ),
+                      for (final ev in events) _EventChip(event: ev),
                     ],
                   ),
                 if (showReviewed && entry.isDone) ...[
@@ -104,7 +142,7 @@ Future<void> showWordDetail(
                           size: 16, color: theme.colorScheme.tertiary),
                       const SizedBox(width: 6),
                       Text(
-                        '已背：${entry.reviewedAt}',
+                        '当前状态：已背（${entry.reviewedAt}）',
                         style: TextStyle(
                           fontSize: 13,
                           color: theme.colorScheme.tertiary,
@@ -114,7 +152,7 @@ Future<void> showWordDetail(
                   ),
                 ],
                 const SizedBox(height: 20),
-                _ExplainBox(count: entry.addCount),
+                _ExplainBox(entry: entry),
               ],
             ),
           ),
@@ -125,9 +163,8 @@ Future<void> showWordDetail(
 }
 
 class _CountBadge extends StatelessWidget {
-  const _CountBadge({required this.count, required this.entry});
+  const _CountBadge({required this.entry});
 
-  final int count;
   final WordEntry entry;
 
   @override
@@ -143,7 +180,7 @@ class _CountBadge extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            '已加入 $count 次',
+            '已加入 ${entry.addCount} 次',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
@@ -152,7 +189,7 @@ class _CountBadge extends StatelessWidget {
           ),
           const SizedBox(width: 4),
           InkWell(
-            onTap: () => _showHint(context, entry),
+            onTap: () => showCountHint(context, entry),
             borderRadius: BorderRadius.circular(12),
             child: Icon(
               Icons.info_outline,
@@ -166,18 +203,39 @@ class _CountBadge extends StatelessWidget {
   }
 }
 
-void _showHint(BuildContext context, WordEntry entry) {
+/// ⓘ 说明：解释三类标签的含义
+void showCountHint(BuildContext context, WordEntry entry) {
   showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: const Text('「已加入 N 次」是什么意思？'),
-      content: const Text(
-        '这里统计的是本地记录，不是云端数据。\n\n'
-        '· 第一次加入：记为第一次使用本应用的日期\n'
-        '· 之后每次云端出现更新的添加时间，说明这个词又被扫进词典笔了，'
-        '通常意味着「又忘了」，于是次数 +1、记录新日期\n\n'
-        '所以次数越多，代表这个词你反复忘记、需要重点复习。',
-        style: TextStyle(fontSize: 13, height: 1.6),
+      title: const Text('这些标签是什么意思？'),
+      content: const Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '全部统计都来自本地记录，不是云端数据。',
+            style: TextStyle(fontSize: 13, height: 1.6),
+          ),
+          SizedBox(height: 12),
+          _HintRow(
+            icon: Icons.edit_note,
+            title: '单词笔添加',
+            desc: '词典笔扫进云端后同步进生词本的时间。次数越多，说明这个词你反复忘记。首次同步的整批词记为第一次使用本应用的日期。',
+          ),
+          SizedBox(height: 10),
+          _HintRow(
+            icon: Icons.check_circle,
+            title: '标记已背',
+            desc: '你在生词本里右滑（或批量）把它标为已背的时间。',
+          ),
+          SizedBox(height: 10),
+          _HintRow(
+            icon: Icons.undo,
+            title: '重新标为未读',
+            desc: '从已背本移回生词本、需要重新背的时间；云端又出现更晚的添加时间时也会自动记一条。',
+          ),
+        ],
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('知道了')),
@@ -186,51 +244,75 @@ void _showHint(BuildContext context, WordEntry entry) {
   );
 }
 
-void _showHintPublic(BuildContext context, WordEntry entry) => _showHint(context, entry);
+class _HintRow extends StatelessWidget {
+  const _HintRow({required this.icon, required this.title, required this.desc});
 
-class _DateChip extends StatelessWidget {
-  const _DateChip({required this.date, required this.index, this.isFirst = false});
-
-  final String date;
-  final int index;
-  final bool isFirst;
+  final IconData icon;
+  final String title;
+  final String desc;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 16, color: scheme.primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              Text(desc,
+                  style: TextStyle(fontSize: 12, height: 1.5, color: scheme.outline)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EventChip extends StatelessWidget {
+  const _EventChip({required this.event});
+
+  final WordEvent event;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = _styleOf(event.type, scheme);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: isFirst
-            ? theme.colorScheme.primaryContainer
-            : theme.colorScheme.surfaceContainerHighest,
+        color: style.color.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: isFirst
-              ? theme.colorScheme.primary.withValues(alpha: 0.4)
-              : theme.colorScheme.outlineVariant,
-        ),
+        border: Border.all(color: style.color.withValues(alpha: 0.45)),
       ),
-      child: Column(
+      child: Row(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            date,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: isFirst
-                  ? theme.colorScheme.onPrimaryContainer
-                  : theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          Text(
-            isFirst ? '第 1 次 · 首次' : '第 $index 次',
-            style: TextStyle(
-              fontSize: 10,
-              color: theme.colorScheme.outline,
-            ),
+          Icon(style.icon, size: 13, color: style.color),
+          const SizedBox(width: 5),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                event.time,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: style.color,
+                ),
+              ),
+              Text(
+                style.label,
+                style: TextStyle(fontSize: 10, color: style.color.withValues(alpha: 0.8)),
+              ),
+            ],
           ),
         ],
       ),
@@ -238,14 +320,53 @@ class _DateChip extends StatelessWidget {
   }
 }
 
-class _ExplainBox extends StatelessWidget {
-  const _ExplainBox({required this.count});
+class _StatChip extends StatelessWidget {
+  const _StatChip({required this.label, required this.count, required this.color});
 
+  final String label;
   final int count;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: TextStyle(fontSize: 12, color: color)),
+          const SizedBox(width: 6),
+          Text('$count',
+              style: TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w700, color: color)),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExplainBox extends StatelessWidget {
+  const _ExplainBox({required this.entry});
+
+  final WordEntry entry;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final String text;
+    if (entry.addCount <= 1 && entry.restoreCount == 0) {
+      text = '这是这个词第一次记录。如果之后它又被扫进云端，会再记一条「单词笔添加」。';
+    } else if (entry.restoreCount > 0) {
+      text = '这个词被移回未读 ${entry.restoreCount} 次、重新添加 ${entry.addCount} 次，'
+          '说明反复忘记，建议重点复习。';
+    } else {
+      text = '这个词已被重新加入 ${entry.addCount} 次，说明反复忘记，建议重点复习。';
+    }
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -260,9 +381,7 @@ class _ExplainBox extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              count <= 1
-                  ? '这是这个词第一次记录。如果之后它又被扫进云端，次数会 +1。'
-                  : '这个词已被重新加入 $count 次，说明反复忘记，建议重点复习。',
+              text,
               style: TextStyle(
                 fontSize: 12,
                 height: 1.5,
@@ -274,9 +393,4 @@ class _ExplainBox extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 供外部（列表里的 ⓘ）复用
-Future<void> showCountHint(BuildContext context, WordEntry entry) async {
-  _showHintPublic(context, entry);
 }

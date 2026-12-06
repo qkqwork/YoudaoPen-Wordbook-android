@@ -449,24 +449,39 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
 
   Widget _countRow(WordEntry e) {
     final theme = Theme.of(context);
-    return Row(
-      children: [
-        Text(
-          '已加入 ${e.addCount} 次',
-          style: TextStyle(fontSize: 11, color: theme.colorScheme.outline),
+    final kids = <Widget>[
+      Text(
+        '已加入 ${e.addCount} 次',
+        style: TextStyle(fontSize: 11, color: theme.colorScheme.outline),
+      ),
+      const SizedBox(width: 3),
+      InkWell(
+        onTap: () => showCountHint(context, e),
+        borderRadius: BorderRadius.circular(10),
+        child: Icon(
+          Icons.info_outline,
+          size: 13,
+          color: theme.colorScheme.outline,
         ),
-        const SizedBox(width: 3),
-        InkWell(
-          onTap: () => showCountHint(context, e),
-          borderRadius: BorderRadius.circular(10),
-          child: Icon(
-            Icons.info_outline,
-            size: 13,
-            color: theme.colorScheme.outline,
-          ),
-        ),
-      ],
-    );
+      ),
+    ];
+    if (e.doneCount > 0) {
+      kids
+        ..add(const SizedBox(width: 10))
+        ..add(Icon(Icons.check_circle, size: 11, color: theme.colorScheme.tertiary))
+        ..add(const SizedBox(width: 3))
+        ..add(Text('已背 ${e.doneCount} 次',
+            style: TextStyle(fontSize: 11, color: theme.colorScheme.tertiary)));
+    }
+    if (e.restoreCount > 0) {
+      kids
+        ..add(const SizedBox(width: 10))
+        ..add(Icon(Icons.undo, size: 11, color: theme.colorScheme.error))
+        ..add(const SizedBox(width: 3))
+        ..add(Text('移回未读 ${e.restoreCount} 次',
+            style: TextStyle(fontSize: 11, color: theme.colorScheme.error)));
+    }
+    return Row(children: kids);
   }
 }
 

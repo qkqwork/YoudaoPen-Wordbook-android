@@ -1,7 +1,7 @@
 name: youdao_wordbook
 description: 有道词典笔单词本管理与导出
 publish_to: 'none'
-version: 1.0.0+16
+version: 1.0.1+17
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -21,6 +21,7 @@ dependencies:
   flutter_local_notifications: ^19.5.0
   timezone: ^0.10.1
   url_launcher: ^6.3.1
+  file_picker: ^11.0.3
 
 dev_dependencies:
   flutter_test:
@@ -35,6 +36,10 @@ dev_dependencies:
 dependency_overrides:
   flutter_inappwebview_android:
     path: third_party/flutter_inappwebview_android
+  # file_picker 11 的 build.gradle 在 AGP 9 下会跳过 Kotlin 插件，
+  # 导致 Kotlin 源码不参与编译、找不到 FilePickerPlugin。vendored 副本里已修正。
+  file_picker:
+    path: third_party/file_picker
   path_provider_android: 2.2.23
   shared_preferences_android: 2.4.28
 

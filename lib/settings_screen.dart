@@ -1,7 +1,12 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'about_screen.dart';
+import 'backup.dart';
 import 'core.dart';
 import 'login_screen.dart';
 import 'notifications.dart';
@@ -15,6 +20,102 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  Future<void> _exportBackup() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await BackupService.instance.shareBackup();
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('导出失败：$e')));
+    }
+  }
+
+  Future<void> _importBackup() async {
+    final messenger = ScaffoldMessenger.of(context);
+    Uint8List? bytes;
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.any,
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty) return;
+      final f = result.files.first;
+      if (f.bytes != null) {
+        bytes = f.bytes;
+      } else if (f.path != null) {
+        bytes = await File(f.path!).readAsBytes();
+      }
+      if (bytes == null) {
+        messenger.showSnackBar(const SnackBar(content: Text('读取文件失败')));
+        return;
+      }
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('选择文件失败：$e')));
+      return;
+    }
+
+    if (!mounted) return;
+    final mode = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('导入备份'),
+        content: const Text(
+          '选择导入方式：\n\n'
+          '· 合并：保留现有数据，同名单词按备份覆盖\n'
+          '· 覆盖：清空现有生词本/已背本后再导入',
+          style: TextStyle(fontSize: 13, height: 1.6),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('合并'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('覆盖'),
+          ),
+        ],
+      ),
+    );
+    if (mode == null || !mounted) return;
+
+    try {
+      final r = await BackupService.instance.restore(bytes, replace: mode);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('导入完成'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('备份导出时间：${r.exportedAt.isEmpty ? '未知' : r.exportedAt}',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              if (r.appVersion.isNotEmpty)
+                Text('备份来自版本：${r.appVersion}',
+                    style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              const SizedBox(height: 12),
+              Text('登录态：${r.accountRestored ? '已恢复' : '未包含'}'),
+              Text('生词本/已背本：${r.builtinWords} 条记录'),
+              Text('本地单词本：${r.localBooks} 本'),
+              const SizedBox(height: 12),
+              const Text(
+                '设置与账号已立即生效，部分界面需要重启应用后完全刷新。',
+                style: TextStyle(fontSize: 12, color: Colors.grey, height: 1.5),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('好')),
+          ],
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('导入失败：$e')));
+    }
+  }
+
   Future<void> _pickReminderTime() async {
     final r = ReminderService.instance;
     final picked = await showTimePicker(
@@ -235,6 +336,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: Text('退出登录 / 切换账号',
                       style: TextStyle(color: theme.colorScheme.error)),
                   onTap: () => _logout(context),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          _SectionTitle('数据备份'),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.backup_outlined),
+                  title: const Text('导出备份'),
+                  subtitle: const Text('账号登录态、本地单词本、生词本/已背本、设置'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _exportBackup,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.restore),
+                  title: const Text('导入备份'),
+                  subtitle: const Text('从 .json 备份文件恢复（会先询问合并或覆盖）'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _importBackup,
                 ),
               ],
             ),
