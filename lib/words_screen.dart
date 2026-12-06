@@ -45,6 +45,9 @@ class _WordsScreenState extends State<WordsScreen> {
   bool _selecting = false;
   final Set<String> _selected = {};
 
+  /// 范围选择的起点（当前排序下的列表下标）
+  int? _rangeAnchor;
+
   bool get _isLocal => widget.book.isLocal;
 
   @override
@@ -185,7 +188,11 @@ class _WordsScreenState extends State<WordsScreen> {
   Future<void> _changeSort() async {
     final picked = await pickWordSort(context, current: _sort);
     if (picked == null || !mounted || picked == _sort) return;
-    setState(() => _sort = picked);
+    setState(() {
+      _sort = picked;
+      // 排序变了，列表下标也变了，清掉范围起点
+      _rangeAnchor = null;
+    });
   }
 
   Future<void> _export() async {
@@ -639,17 +646,38 @@ class _WordsScreenState extends State<WordsScreen> {
     setState(() {
       _selecting = true;
       _selected.add(item.id);
+      _rangeAnchor = _filtered.indexWhere((x) => x.id == item.id);
     });
   }
 
+  /// 已选中起点后再点另一项 → 选中区间内全部
   void _toggleSelect(WordItem item) {
+    final list = _filtered;
+    final idx = list.indexWhere((x) => x.id == item.id);
+
     setState(() {
       if (_selected.contains(item.id)) {
         _selected.remove(item.id);
+        if (_rangeAnchor == idx) _rangeAnchor = null;
+      } else if (_rangeAnchor != null &&
+          idx >= 0 &&
+          _rangeAnchor! >= 0 &&
+          _rangeAnchor! < list.length) {
+        final a = _rangeAnchor! < idx ? _rangeAnchor! : idx;
+        final b = _rangeAnchor! < idx ? idx : _rangeAnchor!;
+        for (var i = a; i <= b; i++) {
+          _selected.add(list[i].id);
+        }
+        _toast('已选中第 ${a + 1}–${b + 1} 项，共 ${b - a + 1} 个');
+        _rangeAnchor = null;
       } else {
         _selected.add(item.id);
+        _rangeAnchor = idx;
       }
-      if (_selected.isEmpty) _selecting = false;
+      if (_selected.isEmpty) {
+        _selecting = false;
+        _rangeAnchor = null;
+      }
     });
   }
 
@@ -658,10 +686,13 @@ class _WordsScreenState extends State<WordsScreen> {
     setState(() {
       if (_selected.length == list.length) {
         _selected.clear();
+        _selecting = false;
+        _rangeAnchor = null;
       } else {
         _selected
           ..clear()
           ..addAll(list.map((e) => e.id));
+        _rangeAnchor = null;
       }
     });
   }
@@ -673,6 +704,7 @@ class _WordsScreenState extends State<WordsScreen> {
     setState(() {
       _selecting = false;
       _selected.clear();
+      _rangeAnchor = null;
     });
   }
 
@@ -747,7 +779,18 @@ class _WordsScreenState extends State<WordsScreen> {
   AppBar _selectionBar() {
     return AppBar(
       automaticallyImplyLeading: false,
-      title: Text('已选 ${_selected.length}'),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('已选 ${_selected.length}'),
+          if (_rangeAnchor != null)
+            const Text(
+              '再点一项可选中区间',
+              style: TextStyle(fontSize: 11, color: Colors.grey),
+            ),
+        ],
+      ),
     );
   }
 

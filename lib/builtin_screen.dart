@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 
 import 'builtin_books.dart';
+import 'core.dart';
 import 'drag_scrollbar.dart';
+import 'export_ui.dart';
 import 'word_detail.dart';
 
 /// 内置「生词本 / 已背本」页面。
 ///
 /// 生词本：右滑 → 移入已背本（带滑动动画）
 /// 已背本：按日期分组，灰色小字日期标题
+/// 两者都支持：搜索、排序、导出、多选（含范围选择）
 class BuiltinScreen extends StatefulWidget {
   const BuiltinScreen({super.key, required this.bookId, this.rootMode = false});
 
@@ -26,6 +29,12 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
   bool _selecting = false;
   final Set<String> _selected = {};
 
+  /// 排序：默认（最近在前）、字母、时间新旧
+  WordSort _sort = WordSort.api;
+
+  /// 范围选择的起点（选中第一个后记录它在当前列表里的下标）
+  int? _rangeAnchor;
+
   bool get _isDoneBook => widget.bookId == BuiltinStore.doneBookId;
   String get _title => _isDoneBook ? '已背本' : '生词本';
 
@@ -36,15 +45,144 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
     super.dispose();
   }
 
+  /// 当前本子的全部条目，未过滤未排序
+  List<WordEntry> get _source =>
+      _isDoneBook ? BuiltinStore.instance.doneWords : BuiltinStore.instance.newWords;
+
+  /// 过滤 + 排序后的列表（生词本与已背本共用）
   List<WordEntry> get _visible {
     final q = _query.trim().toLowerCase();
-    final source = _isDoneBook ? BuiltinStore.instance.doneWords : BuiltinStore.instance.newWords;
-    if (q.isEmpty) return source;
-    return source
-        .where((e) =>
-            e.word.toLowerCase().contains(q) ||
-            e.trans.toLowerCase().contains(q))
-        .toList();
+    var list = _source;
+    if (q.isNotEmpty) {
+      list = list
+          .where((e) =>
+              e.word.toLowerCase().contains(q) ||
+              e.trans.toLowerCase().contains(q))
+          .toList();
+    }
+
+    final out = List<WordEntry>.of(list);
+    switch (_sort) {
+      case WordSort.api:
+        break;
+      case WordSort.alphaAsc:
+        out.sort((a, b) {
+          final c = a.word.toLowerCase().compareTo(b.word.toLowerCase());
+          return c != 0 ? c : a.word.compareTo(b.word);
+        });
+        break;
+      case WordSort.timeDesc:
+        out.sort((a, b) {
+          final ta = _timeOf(a);
+          final tb = _timeOf(b);
+          if (ta.isEmpty != tb.isEmpty) return ta.isEmpty ? 1 : -1;
+          return tb.compareTo(ta);
+        });
+        break;
+      case WordSort.timeAsc:
+        out.sort((a, b) {
+          final ta = _timeOf(a);
+          final tb = _timeOf(b);
+          if (ta.isEmpty != tb.isEmpty) return ta.isEmpty ? 1 : -1;
+          return ta.compareTo(tb);
+        });
+        break;
+      case WordSort.suspiciousFirst:
+        // 内置本不做「非单词优先」，按默认顺序
+        break;
+    }
+    return out;
+  }
+
+  /// 排序用的时间：生词本看最近添加，已背本看最近一次标记已背
+  String _timeOf(WordEntry e) =>
+      _isDoneBook ? e.reviewedAt : e.lastAddedAt;
+
+  String get _sortLabel {
+    switch (_sort) {
+      case WordSort.api:
+        return _isDoneBook ? '默认（最近已背在前）' : '默认（最近添加在前）';
+      case WordSort.alphaAsc:
+        return '字母顺序 A → Z';
+      case WordSort.timeDesc:
+        return '时间：新 → 旧';
+      case WordSort.timeAsc:
+        return '时间：旧 → 新';
+      case WordSort.suspiciousFirst:
+        return '默认';
+    }
+  }
+
+  Future<void> _changeSort() async {
+    final picked = await showModalBottomSheet<WordSort>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('排序方式',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            for (final m in const [
+              WordSort.api,
+              WordSort.alphaAsc,
+              WordSort.timeDesc,
+              WordSort.timeAsc,
+            ])
+              ListTile(
+                title: Text((m == WordSort.api)
+                    ? _sortLabel
+                    : wordSortLabel(m)),
+                trailing: m == _sort
+                    ? const Icon(Icons.check, color: Color(0xFF1F4E79))
+                    : null,
+                onTap: () => Navigator.pop(ctx, m),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted || picked == _sort) return;
+    setState(() {
+      _sort = picked;
+      _rangeAnchor = null;
+    });
+  }
+
+  /// 转成可导出的 WordItem 列表
+  List<WordItem> get _exportItems {
+    return [
+      for (final e in _visible)
+        entryToItem(
+          e.word,
+          e.trans,
+          // 导出里的时间列：生词本用添加时间，已背本用已背时间
+          time: _isDoneBook ? e.reviewedAt : e.lastAddedAt,
+          bookName: _title,
+          phonetic: e.phonetic,
+        ),
+    ];
+  }
+
+  Future<void> _export() async {
+    final items = _exportItems;
+    if (items.isEmpty) {
+      _toast('没有可导出的单词');
+      return;
+    }
+    await exportWords(
+      context,
+      items: items,
+      title: _title,
+      defaultSort: _sort,
+    );
   }
 
   void _toast(String msg) {
@@ -75,17 +213,40 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
     setState(() {
       _selecting = true;
       _selected.add(e.key);
+      _rangeAnchor = _visible.indexWhere((x) => x.key == e.key);
     });
   }
 
+  /// 点击时：已选中且存在范围起点 → 选中两者之间全部（范围选择）
   void _toggle(WordEntry e) {
+    final list = _visible;
+    final idx = list.indexWhere((x) => x.key == e.key);
+
     setState(() {
       if (_selected.contains(e.key)) {
+        // 点已选中的词 → 取消；若它正是起点，清掉起点
         _selected.remove(e.key);
+        if (_rangeAnchor == idx) _rangeAnchor = null;
+      } else if (_rangeAnchor != null &&
+          idx >= 0 &&
+          _rangeAnchor! >= 0 &&
+          _rangeAnchor! < list.length) {
+        // 已有起点 → 选中区间内全部
+        final a = _rangeAnchor! < idx ? _rangeAnchor! : idx;
+        final b = _rangeAnchor! < idx ? idx : _rangeAnchor!;
+        for (var i = a; i <= b; i++) {
+          _selected.add(list[i].key);
+        }
+        _toast('已选中第 ${a + 1}–${b + 1} 项，共 ${b - a + 1} 个');
+        _rangeAnchor = null;
       } else {
         _selected.add(e.key);
+        _rangeAnchor = idx;
       }
-      if (_selected.isEmpty) _selecting = false;
+      if (_selected.isEmpty) {
+        _selecting = false;
+        _rangeAnchor = null;
+      }
     });
   }
 
@@ -93,6 +254,7 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
     setState(() {
       _selecting = false;
       _selected.clear();
+      _rangeAnchor = null;
     });
   }
 
@@ -102,10 +264,12 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
       if (_selected.length == list.length) {
         _selected.clear();
         _selecting = false;
+        _rangeAnchor = null;
       } else {
         _selected
           ..clear()
           ..addAll(list.map((e) => e.key));
+        _rangeAnchor = null;
       }
     });
   }
@@ -167,7 +331,18 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
 
   AppBar _selectionBar() => AppBar(
         automaticallyImplyLeading: false,
-        title: Text('已选 ${_selected.length}'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('已选 ${_selected.length}'),
+            if (_rangeAnchor != null)
+              const Text(
+                '再点一项可选中区间',
+                style: TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+          ],
+        ),
       );
 
   AppBar _normalBar() {
@@ -186,13 +361,28 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
           ),
         ],
       ),
+      actions: [
+        IconButton(
+          tooltip: '排序',
+          onPressed: _changeSort,
+          icon: const Icon(Icons.sort),
+        ),
+        IconButton(
+          tooltip: '导出',
+          onPressed: _export,
+          icon: const Icon(Icons.ios_share),
+        ),
+      ],
       bottom: PreferredSize(
         preferredSize: const Size.fromHeight(58),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
           child: TextField(
             controller: _search,
-            onChanged: (v) => setState(() => _query = v),
+            onChanged: (v) => setState(() {
+              _query = v;
+              _rangeAnchor = null;
+            }),
             decoration: InputDecoration(
               isDense: true,
               hintText: '搜索单词或释义',
@@ -293,9 +483,13 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
       );
     }
 
+    // 默认顺序下已背本按日期分组（分组顺序与列表顺序一致，范围选择不受影响）；
+    // 切到其它排序时改为平铺，避免分组打乱顺序导致区间选错。
+    final useGrouped = _isDoneBook && _sort == WordSort.api;
+
     return Stack(
       children: [
-        _isDoneBook ? _buildGroupedList(list) : _buildFlatList(list),
+        useGrouped ? _buildGroupedList(list) : _buildFlatList(list),
         Positioned(
           top: 0,
           bottom: 0,
@@ -320,11 +514,15 @@ class _BuiltinScreenState extends State<BuiltinScreen> {
   /// 已背本：按日期分组，灰色小字日期标题
   Widget _buildGroupedList(List<WordEntry> list) {
     final groups = <String, List<WordEntry>>{};
+    final order = <String>[];
     for (final e in list) {
       final day = e.reviewedAt.length >= 10 ? e.reviewedAt.substring(0, 10) : '未知日期';
+      if (!groups.containsKey(day)) order.add(day);
       groups.putIfAbsent(day, () => []).add(e);
     }
-    final days = groups.keys.toList()..sort((a, b) => b.compareTo(a));
+    // 保持与 _visible 相同的顺序（已经按 reviewedAt 排好序），
+    // 这样多选范围的下标与列表展示顺序一致。
+    final days = order;
 
     final children = <Widget>[];
     for (final day in days) {

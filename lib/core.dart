@@ -188,6 +188,24 @@ List<WordItem> sortWords(List<WordItem> items, WordSort mode) {
   return list;
 }
 
+/// 一个可导出的单词。内置本（生词本/已背本）与云端/本地本统一用它。
+WordItem entryToItem(
+  String word,
+  String trans, {
+  String time = '',
+  String bookName = '',
+  String phonetic = '',
+}) =>
+    WordItem(
+      id: word,
+      bookId: '',
+      bookName: bookName,
+      word: word,
+      trans: trans,
+      phonetic: phonetic,
+      time: time,
+    );
+
 String formatYoudaoTime(dynamic v) {
   if (v == null) return '';
   final n = int.tryParse('$v');
